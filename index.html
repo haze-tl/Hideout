@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Hideout</title>
+<style>
+body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:#0d0b1e;color:#fff;font-family:system-ui;text-align:center}
+button{background:#ff4fa3;border:0;border-radius:99px;padding:12px 20px;font-weight:700;font-size:16px}
+#floor{position:fixed;inset:0;background:repeating-conic-gradient(#1d1742 0 25%,#261c55 0 50%) 0 0/72px 72px}
+#me{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transition:.8s}
+#pic{width:64px;height:64px;margin:auto;border-radius:50%;border:3px solid #ff4fa3;background:#333 center/cover}
+#door{position:relative;padding-top:35vh}
+#out{position:fixed;top:12px;right:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="door">
+  <h1>The Hideout</h1>
+  <button id="in">Sign in with X</button>
+  <p id="msg"></p>
+</div>
+<div id="floor" hidden>
+  <div id="me"><div id="pic"></div><div id="name"></div></div>
+  <button id="out">Leave</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db = supabase.createClient(
+  'https://tlmyuvlttnewhlagpbfb.supabase.co',
+  'sb_publishable_9uOghikvkR4i1izsm5Kk_Q_YLQ5WRFQ'
+);
+const $ = id => document.getElementById(id);
+
+$('in').onclick = async () => {
+  const { error } = await db.auth.signInWithOAuth({
+    provider: 'x',
+    options: { redirectTo: location.origin + location.pathname }
+  });
+  if (error) $('msg').textContent = error.message;
+};
+
+$('out').onclick = async () => {
+  await db.auth.signOut();
+  location.reload();
+};
+
+const problem = new URLSearchParams(location.search || location.hash.slice(1))
+  .get('error_description');
+if (problem) $('msg').textContent = problem;
+
+db.auth.getSession().then(({ data }) => {
+  if (!data.session) return;
+  const user = data.session.user.user_metadata;
+  $('door').hidden = true;
+  $('floor').hidden = false;
+  const pic = (user.avatar_url || '').replace('_normal', '_400x400');
+  $('pic').style.backgroundImage = 'url("' + pic + '")';
+  $('name').textContent = '@' + (user.user_name || user.preferred_username || 'you');
+});
+
+$('floor').onclick = e => {
+  if (e.target.id === 'out') return;
+  $('me').style.left = e.clientX + 'px';
+  $('me').style.top = e.clientY + 'px';
+};
+</script>
+</body>
+</html>
