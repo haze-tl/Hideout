@@ -2,16 +2,17 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>The Hideout</title>
 <style>
-body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:#0d0b1e;color:#fff;font-family:system-ui;text-align:center}
-button{background:#ff4fa3;border:0;border-radius:99px;padding:12px 20px;font-weight:700;font-size:16px}
-#floor{position:fixed;inset:0;background:repeating-conic-gradient(#1d1742 0 25%,#261c55 0 50%) 0 0/72px 72px}
-#me{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transition:.8s}
-#pic{width:64px;height:64px;margin:auto;border-radius:50%;border:3px solid #ff4fa3;background:#333 center/cover}
-#door{position:relative;padding-top:35vh}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d0b1e;color:#fff;font-family:system-ui;text-align:center;-webkit-user-select:none;user-select:none}
+button{background:#ff4fa3;color:#16091a;border:0;border-radius:99px;padding:12px 20px;font-weight:700;font-size:16px}
+#door{padding-top:35vh}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #out{position:fixed;top:12px;right:12px}
+#count{position:fixed;top:22px;left:14px;font-size:14px}
+#stick{position:fixed;left:24px;bottom:calc(28px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
+#knob{position:absolute;left:34px;top:34px;width:52px;height:52px;border-radius:50%;background:#ff4fa3}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -21,9 +22,11 @@ button{background:#ff4fa3;border:0;border-radius:99px;padding:12px 20px;font-wei
   <button id="in">Sign in with X</button>
   <p id="msg"></p>
 </div>
-<div id="floor" hidden>
-  <div id="me"><div id="pic"></div><div id="name"></div></div>
+<div id="club" hidden>
+  <canvas id="c"></canvas>
+  <div id="count">Connecting...</div>
   <button id="out">Leave</button>
+  <div id="stick"><div id="knob"></div></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
@@ -32,6 +35,12 @@ const db = supabase.createClient(
   'sb_publishable_9uOghikvkR4i1izsm5Kk_Q_YLQ5WRFQ'
 );
 const $ = id => document.getElementById(id);
+const clamp = v => Math.min(.95, Math.max(.05, Number(v) || .5));
+const myId = Math.random().toString(36).slice(2);
+const me = { x: .5, y: .6, moving: false };
+const others = {};
+const stick = { x: 0, y: 0 };
+let room, W, H, last = 0, sentAt = 0, sent = '';
 
 $('in').onclick = async () => {
   const { error } = await db.auth.signInWithOAuth({
@@ -40,31 +49,146 @@ $('in').onclick = async () => {
   });
   if (error) $('msg').textContent = error.message;
 };
+$('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
 
-$('out').onclick = async () => {
-  await db.auth.signOut();
-  location.reload();
-};
-
-const problem = new URLSearchParams(location.search || location.hash.slice(1))
-  .get('error_description');
+const problem = new URLSearchParams(location.search || location.hash.slice(1)).get('error_description');
 if (problem) $('msg').textContent = problem;
+
+function picture(url) {
+  const img = new Image();
+  if (/^https:\/\/(pbs|abs)\.twimg\.com\//.test(url)) img.src = url;
+  return img;
+}
+
+function resize() {
+  const r = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  $('c').width = W * r; $('c').height = H * r;
+  $('c').getContext('2d').setTransform(r, 0, 0, r, 0, 0);
+}
 
 db.auth.getSession().then(({ data }) => {
   if (!data.session) return;
   const user = data.session.user.user_metadata;
+  me.name = user.user_name || user.preferred_username || 'you';
+  me.url = (user.avatar_url || '').replace('_normal', '_400x400');
+  me.img = picture(me.url);
   $('door').hidden = true;
-  $('floor').hidden = false;
-  const pic = (user.avatar_url || '').replace('_normal', '_400x400');
-  $('pic').style.backgroundImage = 'url("' + pic + '")';
-  $('name').textContent = '@' + (user.user_name || user.preferred_username || 'you');
+  $('club').hidden = false;
+  resize(); addEventListener('resize', resize);
+  join();
+  requestAnimationFrame(frame);
 });
 
-$('floor').onclick = e => {
-  if (e.target.id === 'out') return;
-  $('me').style.left = e.clientX + 'px';
-  $('me').style.top = e.clientY + 'px';
-};
+function join() {
+  room = db.channel('floor', { config: { presence: { key: myId } } });
+  room.on('presence', { event: 'sync' }, () => {
+    const state = room.presenceState();
+    for (const id in state) {
+      if (id === myId || others[id] || !state[id][0].name) continue;
+      const p = state[id][0];
+      others[id] = { name: String(p.name).slice(0, 20), img: picture(p.url),
+        x: clamp(p.x), y: clamp(p.y), tx: clamp(p.x), ty: clamp(p.y) };
+    }
+    for (const id in others) if (!state[id]) delete others[id];
+    $('count').textContent = Object.keys(state).length + ' in the club';
+    sent = '';
+  });
+  room.on('broadcast', { event: 'move' }, ({ payload }) => {
+    const p = others[payload.id];
+    if (p) { p.tx = clamp(payload.x); p.ty = clamp(payload.y); }
+  });
+  room.subscribe(status => {
+    if (status === 'SUBSCRIBED') room.track({ name: me.name, url: me.url, x: me.x, y: me.y });
+    else $('count').textContent = 'Reconnecting...';
+  });
+}
+
+function steer(e) {
+  const r = $('stick').getBoundingClientRect();
+  let x = (e.clientX - r.left - 60) / 45, y = (e.clientY - r.top - 60) / 45;
+  const d = Math.hypot(x, y);
+  if (d > 1) { x /= d; y /= d; }
+  stick.x = x; stick.y = y;
+  $('knob').style.transform = `translate(${x * 34}px,${y * 34}px)`;
+}
+function release() { stick.x = stick.y = 0; $('knob').style.transform = ''; }
+$('stick').onpointerdown = e => { $('stick').setPointerCapture(e.pointerId); steer(e); };
+$('stick').onpointermove = e => { if ($('stick').hasPointerCapture(e.pointerId)) steer(e); };
+$('stick').onpointerup = $('stick').onpointercancel = $('stick').onlostpointercapture = release;
+
+function room3d(g, t) {
+  const top = H * .3;
+  g.fillStyle = '#17113a'; g.fillRect(0, 0, W, top);
+  g.textAlign = 'center';
+  g.font = '800 28px system-ui'; g.fillStyle = '#5ff2ff';
+  g.shadowColor = '#5ff2ff'; g.shadowBlur = 18;
+  g.fillText('THE HIDEOUT', W / 2, top * .55);
+  g.shadowBlur = 0;
+  for (const x of [14, W - 54]) {
+    g.fillStyle = '#05040d'; g.fillRect(x, top - 80, 40, 80);
+    g.strokeStyle = '#ff4fa3'; g.lineWidth = 3;
+    for (const [dy, r] of [[58, 8], [24, 14]]) {
+      g.beginPath(); g.arc(x + 20, top - dy, r, 0, 7); g.stroke();
+    }
+  }
+  const cols = 8, rows = 9;
+  const depth = i => top + (H - top) * Math.pow(i / rows, 1.4);
+  const edge = (i, y) => W / 2 + (i / cols - .5) * W * (1 + 1.4 * (y - top) / (H - top));
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const a = depth(r), b = depth(r + 1);
+    const lit = (c * 7 + r * 3 + Math.floor(t / 1200)) % 11 === 0;
+    g.fillStyle = lit ? ['#7a2f7d', '#1f6f86', '#4b3aa8'][(c + r) % 3] : (c + r) % 2 ? '#261c55' : '#1d1742';
+    g.beginPath();
+    g.moveTo(edge(c, a), a); g.lineTo(edge(c + 1, a), a);
+    g.lineTo(edge(c + 1, b), b); g.lineTo(edge(c, b), b);
+    g.fill();
+  }
+  g.fillStyle = '#ff4fa3'; g.fillRect(0, top - 2, W, 4);
+}
+
+function person(g, p, ring, t) {
+  const near = p.y;
+  const s = .65 + .55 * near, size = 30 * s;
+  const x = W / 2 + (p.x - .5) * W * (.75 + .2 * near);
+  const y = H * .3 + 30 + near * (H * .7 - 210);
+  const bob = p.moving ? Math.abs(Math.sin(t / 110)) * 7 * s : 0;
+  g.fillStyle = '#0007';
+  g.beginPath(); g.ellipse(x, y, size * .9, size * .3, 0, 0, 7); g.fill();
+  const cy = y - size - 8 * s - bob;
+  g.save(); g.beginPath(); g.arc(x, cy, size, 0, 7); g.clip();
+  g.fillStyle = '#444'; g.fillRect(x - size, cy - size, size * 2, size * 2);
+  if (p.img.complete && p.img.naturalWidth) g.drawImage(p.img, x - size, cy - size, size * 2, size * 2);
+  g.restore();
+  g.strokeStyle = ring; g.lineWidth = 3;
+  g.beginPath(); g.arc(x, cy, size, 0, 7); g.stroke();
+  g.fillStyle = '#fff'; g.font = '13px system-ui'; g.textAlign = 'center';
+  g.fillText('@' + p.name, x, y + 18);
+}
+
+function frame(t) {
+  const dt = Math.min(.05, (t - last) / 1000); last = t;
+  me.moving = Math.hypot(stick.x, stick.y) > .1;
+  if (me.moving) {
+    me.x = clamp(me.x + stick.x * dt * .5);
+    me.y = clamp(me.y + stick.y * dt * .5);
+  }
+  const now = me.x.toFixed(3) + ',' + me.y.toFixed(3);
+  if (room && now !== sent && t - sentAt > 100 && room.state === 'joined') {
+    room.send({ type: 'broadcast', event: 'move', payload: { id: myId, x: me.x, y: me.y } });
+    sent = now; sentAt = t;
+  }
+  for (const p of Object.values(others)) {
+    p.moving = Math.hypot(p.tx - p.x, p.ty - p.y) > .005;
+    p.x += (p.tx - p.x) * Math.min(1, dt * 12);
+    p.y += (p.ty - p.y) * Math.min(1, dt * 12);
+  }
+  const g = $('c').getContext('2d');
+  room3d(g, t);
+  [me, ...Object.values(others)].sort((a, b) => a.y - b.y)
+    .forEach(p => person(g, p, p === me ? '#ff4fa3' : '#5ff2ff', t));
+  requestAnimationFrame(frame);
+}
 </script>
 </body>
 </html>
