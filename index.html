@@ -10,7 +10,7 @@ button{background:#ff4fa3;color:#16091a;border:0;border-radius:99px;padding:12px
 #door{padding-top:35vh}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #out{position:fixed;top:12px;right:12px}
-#music{position:fixed;right:20px;bottom:calc(60px + env(safe-area-inset-bottom))}
+#enter{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0d0b1ee6;z-index:5}
 #count{position:fixed;top:22px;left:14px;font-size:14px}
 #stick{position:fixed;left:24px;bottom:calc(28px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
 #knob{position:absolute;left:34px;top:34px;width:52px;height:52px;border-radius:50%;background:#ff4fa3}
@@ -27,7 +27,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
   <canvas id="c"></canvas>
   <div id="count">Connecting...</div>
   <button id="out">Leave</button>
-  <button id="music">Music on</button>
+  <div id="enter"><h1>The Hideout</h1><p>The night is on.</p><button>Step inside</button></div>
   <div id="stick"><div id="knob"></div></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -104,7 +104,7 @@ db.auth.getSession().then(({ data }) => {
   me.img = picture(me.url);
   $('door').hidden = true;
   $('club').hidden = false;
-  resize(); addEventListener('resize', resize);
+  paintBackdrop(); resize(); addEventListener('resize', resize);
   join();
   requestAnimationFrame(frame);
 });
@@ -146,36 +146,66 @@ $('stick').onpointerdown = e => { $('stick').setPointerCapture(e.pointerId); ste
 $('stick').onpointermove = e => { if ($('stick').hasPointerCapture(e.pointerId)) steer(e); };
 $('stick').onpointerup = $('stick').onpointercancel = $('stick').onlostpointercapture = release;
 
-let playing = false, ctx, timer;
-function tone(f, at, len, type, vol, end) {
+let playing = false, ctx, timer, out, echo, noise;
+function tone(f, at, len, type, vol, end, send, cut) {
   const o = ctx.createOscillator(), v = ctx.createGain();
   o.type = type; o.frequency.setValueAtTime(f, at);
   if (end) o.frequency.exponentialRampToValueAtTime(end, at + len);
-  v.gain.setValueAtTime(vol, at); v.gain.exponentialRampToValueAtTime(.001, at + len);
-  o.connect(v).connect(ctx.destination); o.start(at); o.stop(at + len);
+  v.gain.setValueAtTime(.0001, at); v.gain.exponentialRampToValueAtTime(vol, at + .008);
+  v.gain.exponentialRampToValueAtTime(.001, at + len);
+  let last = o;
+  if (cut) { const l = ctx.createBiquadFilter(); l.frequency.value = cut; last = o.connect(l); }
+  last.connect(v).connect(out);
+  if (send) v.connect(echo);
+  o.start(at); o.stop(at + len);
 }
-function music(on) {
-  playing = on; clearInterval(timer);
-  $('music').textContent = on ? 'Music off' : 'Music on';
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (!on) { ctx.suspend(); return; }
-  ctx.resume();
+function hiss(at, len, vol, freq) {
+  const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), v = ctx.createGain();
+  n.buffer = noise; f.type = 'highpass'; f.frequency.value = freq;
+  v.gain.setValueAtTime(vol, at); v.gain.exponentialRampToValueAtTime(.001, at + len);
+  n.connect(f).connect(v).connect(out); n.start(at); n.stop(at + len);
+}
+function startMusic() {
+  if (ctx) { ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  out = ctx.createDynamicsCompressor(); out.connect(ctx.destination);
+  echo = ctx.createDelay(); echo.delayTime.value = 60 / 112 * .75;
+  const back = ctx.createGain(); back.gain.value = .35;
+  echo.connect(back).connect(echo); echo.connect(out);
+  noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  ctx.resume(); playing = true;
   let step = 0, next = ctx.currentTime + .05;
-  const bass = [55, 55, 65.4, 49], chords = [[220, 262, 330], [220, 262, 330], [262, 330, 392], [196, 247, 294]];
+  const roots = [55, 43.65, 65.41, 49];
+  const chords = [[220, 261.6, 329.6, 392], [174.6, 220, 261.6, 329.6], [261.6, 329.6, 392, 493.9], [196, 246.9, 293.7, 329.6]];
+  const tune = [659, 0, 0, 587, 0, 523, 0, 0, 440, 0, 523, 0, 587, 0, 0, 0];
   timer = setInterval(() => {
     if (next < ctx.currentTime) next = ctx.currentTime + .05;
-    while (next < ctx.currentTime + .2) {
-      const bar = (step >> 4) % 4, n = step % 16;
-      if (n % 4 === 0) tone(150, next, .3, 'sine', .6, 40);
-      if (n % 4 === 2) tone(8000, next, .04, 'square', .025);
-      if (n % 8 === 3 || n % 8 === 6) tone(bass[bar] * 2, next, .22, 'sawtooth', .09);
-      if (n === 0 || n === 10) chords[bar].forEach(f => tone(f, next, .5, 'triangle', .07));
+    while (next < ctx.currentTime + .25) {
+      const bar = (step >> 4) % 4, n = step % 16, part = (step >> 6) % 4;
+      if (n % 4 === 0) tone(140, next, .32, 'sine', .7, 42);
+      if (n % 8 === 4) { hiss(next, .16, .18, 1500); }
+      if (n % 2 === 0) hiss(next, n % 4 === 2 ? .09 : .035, .06, 7000);
+      if ([0, 3, 6, 10, 14].includes(n)) tone(roots[bar] * (n === 14 ? 2 : 1), next, .24, 'sawtooth', .22, 0, false, 420);
+      if (n === 2 || n === 9) chords[bar].forEach(f => tone(f, next, .45, 'triangle', .05, 0, true, 2200));
+      if (part > 0 && tune[n]) tone(tune[n], next, .2, 'square', .025, 0, true, 1800);
       next += 60 / 112 / 4; step++;
     }
   }, 50);
 }
-$('music').onclick = () => music(!playing);
+$('enter').onclick = () => { startMusic(); $('enter').hidden = true; };
+addEventListener('pointerup', () => { if (ctx && !document.hidden) ctx.resume(); });
+document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });
 
+function shade(g, x, y, h, a, b) {
+  const f = g.createLinearGradient(x, y, x, y + h); f.addColorStop(0, a); f.addColorStop(1, b); return f;
+}
+function glow(g, x, y, r, color, alpha) {
+  const f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, color); f.addColorStop(1, color + '00');
+  g.save(); g.globalAlpha = alpha; dot(g, x, y, r, f); g.restore();
+}
+function shadow(g, x, y, rx, ry) { g.fillStyle = '#00000066'; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); }
 function box(g, x, y, w, h, color, r = 6) {
   g.fillStyle = color; g.beginPath();
   g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
@@ -244,23 +274,62 @@ const solids = [[60, 520, 90, 300], [860, 470, 180, 60], [860, 700, 180, 60], [9
 const blocked = (x, y) => chairs.some(([cx, cy]) => Math.abs(toX(x) - cx) < 24 && toY(y) > cy - 14 && toY(y) < cy + 8) || solids.some(([l, t, w, h]) => toX(x) > l - 18 && toX(x) < l + w + 18 && toY(y) > t && toY(y) < t + h + 14);
 
 function sofa(g, x, y, color) {
-  box(g, x, y - 38, 180, 50, color, 14);
-  box(g, x + 10, y, 160, 46, color, 10);
-  box(g, x - 6, y - 8, 30, 68, '#ffffff22', 10); box(g, x + 156, y - 8, 30, 68, '#ffffff22', 10);
+  shadow(g, x + 90, y + 50, 112, 16);
+  box(g, x, y - 44, 180, 62, color, 18); box(g, x, y - 44, 180, 62, shade(g, x, y - 44, 62, '#ffffff33', '#00000055'), 18);
+  for (let i = 0; i < 3; i++) {
+    box(g, x + 14 + i * 51, y - 34, 49, 34, '#ffffff1c', 9);
+    dot(g, x + 38 + i * 51, y - 18, 2.5, '#00000066');
+    box(g, x + 14 + i * 51, y + 2, 49, 34, color, 8);
+    box(g, x + 14 + i * 51, y + 2, 49, 34, shade(g, x, y + 2, 34, '#ffffff40', '#00000040'), 8);
+  }
+  box(g, x + 12, y + 34, 156, 14, '#1c1030', 5);
+  for (const ax of [x - 10, x + 160]) {
+    box(g, ax, y - 14, 30, 64, color, 13); box(g, ax, y - 14, 30, 64, shade(g, ax, y - 14, 64, '#ffffff55', '#00000066'), 13);
+  }
+  box(g, x + 4, y + 49, 8, 7, '#d9b45b', 2); box(g, x + 168, y + 49, 8, 7, '#d9b45b', 2);
 }
 function plant(g, x, y) {
-  box(g, x - 16, y - 26, 32, 28, '#b5542f', 6);
-  for (const [dx, dy, r] of [[0, -54, 22], [-18, -40, 16], [18, -40, 16]]) dot(g, x + dx, y + dy, r, '#2f9e64');
+  shadow(g, x, y + 3, 30, 8);
+  for (let i = 0; i < 11; i++) {
+    const a = -Math.PI + .25 + i * .265, len = 44 + (i % 3) * 13;
+    g.save(); g.translate(x, y - 30); g.rotate(a + Math.PI / 2);
+    g.fillStyle = ['#1f7a4d', '#2f9e64', '#54c184'][i % 3];
+    g.beginPath(); g.ellipse(0, -len / 2, 9, len / 2, 0, 0, 7); g.fill();
+    line(g, '#0f4a2d', 1.5, 0, 0, 0, -len + 6); g.restore();
+  }
+  g.fillStyle = shade(g, x, y - 36, 38, '#e07b4a', '#7d351f');
+  g.beginPath(); g.moveTo(x - 24, y - 34); g.lineTo(x + 24, y - 34); g.lineTo(x + 16, y + 2); g.lineTo(x - 16, y + 2); g.fill();
+  box(g, x - 26, y - 40, 52, 9, '#f09563', 3);
+}
+function bottle(g, x, y, color) {
+  box(g, x, y, 12, 24, color, 4); box(g, x + 3.5, y - 10, 5, 12, color, 1);
+  box(g, x + 4, y - 13, 4, 4, '#d9b45b', 1); box(g, x + 2, y + 7, 8, 9, '#fff8e1', 1); box(g, x + 2, y + 2, 2, 19, '#ffffff88', 1);
 }
 function bar(g, t) {
-  box(g, 16, 450, 40, 380, '#1a1236');
-  for (let i = 0; i < 11; i++) box(g, 26, 470 + i * 32, 18, 24, ['#5ff2ff', '#ffd23f', '#ff4fa3', '#7ee787'][i % 4], 5);
-  const hy = 640 + Math.sin(t / 900) * 60;
-  box(g, 64, hy + 10, 30, 34, '#eee', 10); dot(g, 79, hy, 13, '#8d5a3b');
-  box(g, 92, 520, 58, 300, '#5a3a2e', 10); box(g, 142, 520, 8, 300, '#ffd23f', 3);
-  for (let i = 0; i < 5; i++) dot(g, 180, 550 + i * 60, 14, '#a879ff');
-  g.fillStyle = '#ffd23f'; g.font = '800 20px system-ui'; g.textAlign = 'center';
-  g.shadowColor = '#ffd23f'; g.shadowBlur = 12; g.fillText('BAR', 100, 500); g.shadowBlur = 0;
+  box(g, 8, 440, 56, 400, shade(g, 8, 440, 400, '#2c1b16', '#140c0c'), 8);
+  for (let row = 0; row < 5; row++) {
+    const y = 488 + row * 70;
+    glow(g, 36, y + 14, 46, '#ffd27a', .35);
+    for (let i = 0; i < 3; i++) bottle(g, 14 + i * 15, y, ['#3fae8a', '#c96a2b', '#5aa9e6', '#b23a5c', '#d9a62e'][(row + i) % 5]);
+    box(g, 10, y + 26, 52, 5, '#d9b45b', 2);
+  }
+  const hy = 650 + Math.sin(t / 900) * 70;
+  box(g, 64, hy + 10, 30, 38, '#f2f2f2', 10); box(g, 70, hy + 16, 18, 32, '#22202c', 4);
+  dot(g, 79, hy, 13, '#8d5a3b'); g.fillStyle = '#17110f'; g.beginPath(); g.arc(79, hy - 2, 13, Math.PI, 0); g.fill();
+  line(g, '#c9ccd6', 9, 92, hy + 22 + Math.sin(t / 140) * 6, 108, hy + 8 - Math.sin(t / 140) * 6);
+  shadow(g, 135, 832, 60, 12);
+  box(g, 94, 516, 60, 312, shade(g, 94, 516, 312, '#8a5a40', '#3f261c'), 10);
+  for (let y = 528; y < 815; y += 24) line(g, '#00000030', 1.5, 100, y, 142, y + 6);
+  box(g, 146, 516, 10, 312, '#d9b45b', 4);
+  for (let i = 0; i < 6; i++) glow(g, 160, 545 + i * 52, 26, '#ffd27a', .45);
+  for (let i = 0; i < 5; i++) {
+    const y = 548 + i * 60;
+    box(g, 112, y - 12, 9, 14, '#ffffff55', 2); box(g, 113, y - 5, 7, 6, HUES[i % 4], 1);
+    shadow(g, 188, y + 24, 17, 6); line(g, '#c9ccd6', 4, 188, y + 6, 188, y + 24);
+    dot(g, 188, y + 3, 16, '#5b2a6e'); dot(g, 188, y, 15, '#a879ff'); dot(g, 184, y - 4, 4, '#ffffff55');
+  }
+  g.font = '800 26px system-ui'; g.textAlign = 'center';
+  g.shadowColor = '#ffb020'; g.shadowBlur = 18; g.fillStyle = '#ffe3a0'; g.fillText('BAR', 104, 486); g.shadowBlur = 0;
 }
 
 const DECK = { l: 305, t: 430, r: 795, b: 920, h: 36 };
@@ -285,8 +354,10 @@ function platform(g, t) {
 // lamp posts and soft coloured beams over the raised floor
 const posts = [[DECK.l, DECK.t], [DECK.r, DECK.t], [DECK.l, DECK.b], [DECK.r, DECK.b]];
 function post(g, x, y, color) {
-  line(g, '#8b86b8', 6, x, y - DECK.h, x, y - 160);
-  g.shadowColor = color; g.shadowBlur = 24; dot(g, x, y - 165, 13, color); g.shadowBlur = 0;
+  shadow(g, x, y - DECK.h, 16, 5);
+  line(g, '#4d4a72', 9, x, y - DECK.h, x, y - 160); line(g, '#c5c1ee', 2, x - 2, y - DECK.h, x - 2, y - 158);
+  glow(g, x, y - 165, 52, color, .7);
+  box(g, x - 15, y - 180, 30, 24, '#14112a', 7); dot(g, x, y - 166, 9, color); dot(g, x - 3, y - 169, 3, '#fff');
 }
 function beams(g, t) {
   g.save(); g.globalCompositeOperation = 'lighter';
@@ -299,25 +370,62 @@ function beams(g, t) {
   g.restore();
 }
 function chair(g, x, y) {
-  box(g, x - 17, y - 48, 34, 32, '#e0569a', 8);
-  box(g, x - 19, y - 22, 38, 14, '#ff7ab8', 5);
-  line(g, '#8b86b8', 4, x - 13, y - 9, x - 13, y); line(g, '#8b86b8', 4, x + 13, y - 9, x + 13, y);
+  shadow(g, x, y + 1, 23, 7);
+  for (const dx of [-14, 14]) line(g, '#d9b45b', 4, x + dx, y - 14, x + dx * 1.15, y);
+  box(g, x - 18, y - 56, 36, 36, shade(g, x, y - 56, 36, '#ff86c0', '#a92f6c'), 14);
+  for (const dx of [-8, 0, 8]) line(g, '#00000030', 2, x + dx, y - 48, x + dx, y - 28);
+  box(g, x - 21, y - 24, 42, 14, shade(g, x, y - 24, 14, '#ff9dcc', '#c13f80'), 7);
 }
 const chairs = [];
 for (let y = 840; y <= 1170; y += 66) chairs.push([985, y], [1055, y]);
 for (let y = 890; y <= 1010; y += 60) chairs.push([45, y]);
 
-function world(g, t) {
-  g.fillStyle = '#1d1742'; g.fillRect(0, WALL, WW, WH - WALL);
-  g.strokeStyle = '#ffffff0d'; g.lineWidth = 2;
-  for (let x = 0; x <= WW; x += 55) line(g, '#ffffff0d', 2, x, WALL, x, WH);
-  for (let y = WALL; y <= WH; y += 55) line(g, '#ffffff0d', 2, 0, y, WW, y);
-  platform(g, t);
-  // chill corner rug
-  box(g, 90, 990, 270, 230, '#4b2457', 30);
+let backdrop;
+function paintBackdrop() {
+  backdrop = document.createElement('canvas'); backdrop.width = WW * 2; backdrop.height = WH * 2;
+  const g = backdrop.getContext('2d'); g.scale(2, 2);
+  g.fillStyle = shade(g, 0, 0, WALL, '#0b0820', '#221646'); g.fillRect(0, 0, WW, WALL);
+  // brick wall
+  for (let row = 0; row < 14; row++) for (let x = -40 + (row % 2) * 22; x < WW; x += 44)
+    box(g, x, row * 19, 41, 16, ['#2a1a4a', '#311e55', '#251842'][(row + Math.abs(x)) % 3], 2);
+  g.fillStyle = shade(g, 0, 0, WALL, '#000000aa', '#00000000'); g.fillRect(0, 0, WW, WALL);
+  // wooden floor
+  g.fillStyle = '#21152f'; g.fillRect(0, WALL, WW, WH - WALL);
+  for (let row = 0, y = WALL; y < WH; row++, y += 26) for (let x = -(row * 67 % 150); x < WW; x += 150) {
+    g.fillStyle = ['#2b1b3a', '#321f42', '#271835', '#2e1d3f'][Math.abs(row * 3 + Math.round(x / 7)) % 4];
+    g.fillRect(x + 1, y + 1, 148, 24);
+    line(g, '#ffffff0a', 1, x + 12, y + 9, x + 120, y + 11); line(g, '#00000035', 1, x + 30, y + 18, x + 140, y + 17);
+  }
+  g.fillStyle = shade(g, 0, WALL, 90, '#000000aa', '#00000000'); g.fillRect(0, WALL, WW, 90);
+  box(g, 0, WALL - 5, WW, 8, '#ff4fa3', 2);
+  // rugs
+  for (const [x, y, w, h, c] of [[90, 985, 270, 240, '#5b2560'], [835, 420, 230, 420, '#2d2470']]) {
+    box(g, x, y, w, h, c, 30); g.strokeStyle = '#d9b45b88'; g.lineWidth = 3; g.strokeRect(x + 16, y + 16, w - 32, h - 32);
+    for (let i = x + 30; i < x + w - 20; i += 26) for (let j = y + 30; j < y + h - 20; j += 26) dot(g, i, j, 2, '#ffffff22');
+  }
   g.fillStyle = '#ffb3d9'; g.font = '800 18px system-ui'; g.textAlign = 'center';
-  g.fillText('CHILL ZONE', 225, 1205); g.fillText('VIP LOUNGE', 950, 440);
+  g.fillText('CHILL ZONE', 225, 1205); g.fillText('VIP LOUNGE', 950, 445);
+}
+
+function discoBall(g, t) {
+  line(g, '#8b86b8', 2, 550, 0, 550, 22); glow(g, 550, 42, 60, '#cfe8ff', .5);
+  for (let r = -3; r <= 3; r++) for (let c = -3; c <= 3; c++) if (r * r + c * c <= 10) {
+    const v = 120 + ((r * 5 + c * 3 + Math.floor(t / 160)) % 6 + 6) % 6 * 26;
+    g.fillStyle = `rgb(${v},${v},${Math.min(255, v + 30)})`; g.fillRect(547 + c * 6, 39 + r * 6, 5.4, 5.4);
+  }
+}
+
+function world(g, t) {
+  g.drawImage(backdrop, 0, 0, WW, WH);
+  for (const x of [120, 300, 800, 980]) glow(g, x, 120, 110, HUES[(x / 20 | 0) % 4], .28);
+  platform(g, t);
+  // light reflections wandering across the floor
+  for (let i = 0; i < 26; i++) {
+    const a = t / 2600 + i * 1.9, rx = 550 + Math.cos(a + i) * (90 + i * 19), ry = 700 + Math.sin(a * 1.3) * (80 + i * 17);
+    glow(g, rx, ry, 13, HUES[i % 4], .35);
+  }
   stage(g, t, WALL);
+  discoBall(g, t);
 }
 // things you can walk in front of or behind, sorted by their base line
 const props = [
@@ -337,8 +445,8 @@ function person(g, p, ring, t) {
   const x = toX(p.x), y = toY(p.y) - liftAt(x, toY(p.y));
   const walk = p.moving ? Math.sin(t / 110) : 0;
   const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) * 3 * s : 0;
-  g.fillStyle = '#0007';
-  g.beginPath(); g.ellipse(x, y, 22 * s, 7 * s, 0, 0, 7); g.fill();
+  shadow(g, x, y, 23 * s, 7 * s);
+  glow(g, x, y, 34 * s, ring.length === 7 ? ring : '#ffffff', .28);
   const hip = y - 30 * s - bob, neck = hip - 32 * s;
   const pal = colours(p.img) || { shirt: '#4a4e59', limbs: '#4a4e59' };
   for (const side of [-1, 1]) {
@@ -348,6 +456,8 @@ function person(g, p, ring, t) {
     line(g, pal.shirt, 7 * s, x + side * 12 * s, neck + 8 * s, x + side * 22 * s, neck + 22 * s, x + side * 24 * s - step, hip + 4 * s);
   }
   box(g, x - 14 * s, neck, 28 * s, 35 * s, pal.shirt, 9 * s);
+  box(g, x - 14 * s, neck, 28 * s, 35 * s, shade(g, x, neck, 35 * s, '#ffffff40', '#00000055'), 9 * s);
+  box(g, x - 13 * s, hip - 2 * s, 26 * s, 5 * s, '#14121f', 2);
   line(g, ring, 3, x - 6 * s, neck + 4 * s, x, neck + 12 * s, x + 6 * s, neck + 4 * s);
   const r = 22 * s, cy = neck - r + 3 * s;
   g.save(); g.beginPath(); g.arc(x, cy, r, 0, 7); g.clip();
@@ -356,8 +466,10 @@ function person(g, p, ring, t) {
   g.restore();
   g.strokeStyle = ring; g.lineWidth = 3;
   g.beginPath(); g.arc(x, cy, r, 0, 7); g.stroke();
-  g.fillStyle = '#fff'; g.font = '13px system-ui'; g.textAlign = 'center';
-  g.fillText('@' + p.name, x, y + 18);
+  g.font = '600 13px system-ui'; g.textAlign = 'center';
+  const wide = g.measureText('@' + p.name).width + 16;
+  box(g, x - wide / 2, y + 7, wide, 20, '#0b0818cc', 10);
+  g.fillStyle = '#fff'; g.fillText('@' + p.name, x, y + 21);
 }
 
 function frame(t) {
@@ -391,6 +503,9 @@ function frame(t) {
   [...props, ...things].sort((a, b) => a.base - b.base).forEach(o => o.draw(g, t));
   beams(g, t);
   g.restore();
+  const edge = g.createRadialGradient(W / 2, H / 2, H * .25, W / 2, H / 2, H * .75);
+  edge.addColorStop(0, '#00000000'); edge.addColorStop(1, '#000000a0');
+  g.fillStyle = edge; g.fillRect(0, 0, W, H);
   requestAnimationFrame(frame);
 }
 </script>
