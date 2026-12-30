@@ -241,7 +241,7 @@ const toX = x => x * WW, toY = y => WALL + 90 + y * FLOOR;
 const cam = { x: null, y: null };
 // solid furniture: left, top, width, height
 const solids = [[60, 520, 90, 300], [860, 470, 180, 60], [860, 700, 180, 60], [930, 585, 70, 60], [130, 1090, 180, 60]];
-const blocked = (x, y) => solids.some(([l, t, w, h]) => toX(x) > l - 18 && toX(x) < l + w + 18 && toY(y) > t && toY(y) < t + h + 14);
+const blocked = (x, y) => chairs.some(([cx, cy]) => Math.abs(toX(x) - cx) < 24 && toY(y) > cy - 14 && toY(y) < cy + 8) || solids.some(([l, t, w, h]) => toX(x) > l - 18 && toX(x) < l + w + 18 && toY(y) > t && toY(y) < t + h + 14);
 
 function sofa(g, x, y, color) {
   box(g, x, y - 38, 180, 50, color, 14);
@@ -263,18 +263,56 @@ function bar(g, t) {
   g.shadowColor = '#ffd23f'; g.shadowBlur = 12; g.fillText('BAR', 100, 500); g.shadowBlur = 0;
 }
 
+const DECK = { l: 305, t: 430, r: 795, b: 920, h: 36 };
+const liftAt = (x, y) => x > DECK.l && x < DECK.r && y > DECK.t && y < DECK.b ? DECK.h : 0;
+const HUES = ['#ff4fa3', '#5ff2ff', '#a879ff', '#ffd23f'];
+
+// raised dance floor in the middle
+function platform(g, t) {
+  const { l, t: top, r, b, h } = DECK;
+  g.shadowColor = '#5ff2ff'; g.shadowBlur = 40; box(g, l - 4, b - 16, r - l + 8, 20, '#5ff2ff', 6); g.shadowBlur = 0;
+  g.fillStyle = '#0f0a26'; g.fillRect(l, b - h, r - l, h);
+  for (let i = 0; i < 12; i++) dot(g, l + 22 + i * 40.5, b - h / 2, 5, HUES[(i + Math.floor(t / 350)) % 4]);
+  for (let row = 0; row < 7; row++) for (let c = 0; c < 7; c++) {
+    const lit = (c * 5 + row * 3 + Math.floor(t / 700)) % 4 === 0;
+    g.fillStyle = lit ? ['#b044b4', '#2ba3c2', '#7761e6'][(c + row) % 3] : (c + row) % 2 ? '#3b3085' : '#30276b';
+    g.fillRect(l + c * 70, top - h + row * 70, 68, 68);
+  }
+  g.strokeStyle = '#5ff2ff'; g.lineWidth = 5; g.strokeRect(l, top - h, r - l, b - top);
+  // steps at the front
+  box(g, 480, b - 22, 140, 14, '#4b3fa0', 3); box(g, 465, b - 8, 170, 14, '#3b3085', 3);
+}
+// lamp posts and soft coloured beams over the raised floor
+const posts = [[DECK.l, DECK.t], [DECK.r, DECK.t], [DECK.l, DECK.b], [DECK.r, DECK.b]];
+function post(g, x, y, color) {
+  line(g, '#8b86b8', 6, x, y - DECK.h, x, y - 160);
+  g.shadowColor = color; g.shadowBlur = 24; dot(g, x, y - 165, 13, color); g.shadowBlur = 0;
+}
+function beams(g, t) {
+  g.save(); g.globalCompositeOperation = 'lighter';
+  posts.forEach(([x, y], i) => {
+    const tx = 550 + Math.cos(t / 1300 + i * 1.6) * 150, ty = 640 + Math.sin(t / 1100 + i * 1.6) * 150;
+    g.fillStyle = HUES[i]; g.globalAlpha = .09;
+    g.beginPath(); g.moveTo(x, y - 165); g.lineTo(tx - 55, ty); g.lineTo(tx + 55, ty); g.fill();
+    g.globalAlpha = .14; g.beginPath(); g.ellipse(tx, ty, 58, 24, 0, 0, 7); g.fill();
+  });
+  g.restore();
+}
+function chair(g, x, y) {
+  box(g, x - 17, y - 48, 34, 32, '#e0569a', 8);
+  box(g, x - 19, y - 22, 38, 14, '#ff7ab8', 5);
+  line(g, '#8b86b8', 4, x - 13, y - 9, x - 13, y); line(g, '#8b86b8', 4, x + 13, y - 9, x + 13, y);
+}
+const chairs = [];
+for (let y = 840; y <= 1170; y += 66) chairs.push([985, y], [1055, y]);
+for (let y = 890; y <= 1010; y += 60) chairs.push([45, y]);
+
 function world(g, t) {
   g.fillStyle = '#1d1742'; g.fillRect(0, WALL, WW, WH - WALL);
   g.strokeStyle = '#ffffff0d'; g.lineWidth = 2;
   for (let x = 0; x <= WW; x += 55) line(g, '#ffffff0d', 2, x, WALL, x, WH);
   for (let y = WALL; y <= WH; y += 55) line(g, '#ffffff0d', 2, 0, y, WW, y);
-  // dance floor
-  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
-    const lit = (c * 5 + r * 3 + Math.floor(t / 900)) % 5 === 0;
-    g.fillStyle = lit ? ['#8d3691', '#22809b', '#5a46c4'][(c + r) % 3] : (c + r) % 2 ? '#312670' : '#261d5a';
-    g.fillRect(305 + c * 70, 430 + r * 70, 68, 68);
-  }
-  g.strokeStyle = '#5ff2ff'; g.lineWidth = 4; g.strokeRect(303, 428, 492, 492);
+  platform(g, t);
   // chill corner rug
   box(g, 90, 990, 270, 230, '#4b2457', 30);
   g.fillStyle = '#ffb3d9'; g.font = '800 18px system-ui'; g.textAlign = 'center';
@@ -283,6 +321,8 @@ function world(g, t) {
 }
 // things you can walk in front of or behind, sorted by their base line
 const props = [
+  ...posts.map(([x, y], i) => ({ base: y, draw: g => post(g, x, y, HUES[i]) })),
+  ...chairs.map(([x, y]) => ({ base: y, draw: g => chair(g, x, y) })),
   { base: 820, draw: bar },
   { base: 530, draw: g => sofa(g, 860, 484, '#7a3fb8') },
   { base: 760, draw: g => sofa(g, 860, 714, '#7a3fb8') },
@@ -294,7 +334,7 @@ const props = [
 
 function person(g, p, ring, t) {
   const s = 1.05;
-  const x = toX(p.x), y = toY(p.y);
+  const x = toX(p.x), y = toY(p.y) - liftAt(x, toY(p.y));
   const walk = p.moving ? Math.sin(t / 110) : 0;
   const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) * 3 * s : 0;
   g.fillStyle = '#0007';
@@ -349,6 +389,7 @@ function frame(t) {
   const things = [me, ...Object.values(others)].map(p => ({ base: toY(p.y),
     draw: () => person(g, p, p === me ? '#ff4fa3' : '#5ff2ff', t) }));
   [...props, ...things].sort((a, b) => a.base - b.base).forEach(o => o.draw(g, t));
+  beams(g, t);
   g.restore();
   requestAnimationFrame(frame);
 }
