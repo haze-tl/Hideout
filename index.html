@@ -191,11 +191,11 @@ function line(g, color, width, ...pts) {
 
 function stage(g, t, top) {
   const beat = playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) : 0;
-  const mid = W / 2;
-  g.fillStyle = '#120d30'; g.fillRect(0, 0, W, top);
+  const mid = WW / 2;
+  g.fillStyle = '#120d30'; g.fillRect(0, 0, WW, top);
   // light beams
   ['#ff4fa3', '#5ff2ff', '#a879ff', '#ffd23f'].forEach((c, i) => {
-    const x = W * (.12 + i * .253), sway = Math.sin(t / 1400 + i * 1.7) * 50;
+    const x = WW * (.12 + i * .253), sway = Math.sin(t / 1400 + i * 1.7) * 50;
     g.globalAlpha = .13; g.fillStyle = c; g.beginPath();
     g.moveTo(x, 0); g.lineTo(x + sway - 34, top); g.lineTo(x + sway + 34, top); g.fill();
     g.globalAlpha = 1; dot(g, x, 4, 7, c);
@@ -228,7 +228,7 @@ function stage(g, t, top) {
   for (let i = 0; i < 9; i++) dot(g, mid - 72 + i * 18, top - 8, 4, (i + Math.floor(t / 300)) % 3 ? '#5ff2ff' : '#ffd23f');
   g.font = '800 11px system-ui'; g.fillStyle = '#fff'; g.fillText('DJ BOOTH', mid, top + 5);
   // speaker stacks
-  for (const x of [6, W - 46]) for (const y of [top - 104, top - 50]) {
+  for (const x of [mid - 165, mid + 125]) for (const y of [top - 104, top - 50]) {
     box(g, x, y, 40, 52, '#05040d');
     g.strokeStyle = '#a879ff'; g.lineWidth = 3;
     g.beginPath(); g.arc(x + 20, y + 33, 11 + beat * 3, 0, 7); g.stroke();
@@ -236,29 +236,65 @@ function stage(g, t, top) {
   }
 }
 
-function room3d(g, t) {
-  const top = Math.max(200, H * .32);
-  const cols = 8, rows = 9;
-  const depth = i => top + (H - top) * Math.pow(i / rows, 1.4);
-  const edge = (i, y) => W / 2 + (i / cols - .5) * W * (1 + 1.4 * (y - top) / (H - top));
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const a = depth(r), b = depth(r + 1);
-    const lit = (c * 7 + r * 3 + Math.floor(t / 1200)) % 11 === 0;
-    g.fillStyle = lit ? ['#7a2f7d', '#1f6f86', '#4b3aa8'][(c + r) % 3] : (c + r) % 2 ? '#261c55' : '#1d1742';
-    g.beginPath();
-    g.moveTo(edge(c, a), a); g.lineTo(edge(c + 1, a), a);
-    g.lineTo(edge(c + 1, b), b); g.lineTo(edge(c, b), b);
-    g.fill();
+const WW = 1100, WH = 1300, WALL = 260, FLOOR = WH - WALL - 130;
+const toX = x => x * WW, toY = y => WALL + 90 + y * FLOOR;
+const cam = { x: null, y: null };
+// solid furniture: left, top, width, height
+const solids = [[60, 520, 90, 300], [860, 470, 180, 60], [860, 700, 180, 60], [930, 585, 70, 60], [130, 1090, 180, 60]];
+const blocked = (x, y) => solids.some(([l, t, w, h]) => toX(x) > l - 18 && toX(x) < l + w + 18 && toY(y) > t && toY(y) < t + h + 14);
+
+function sofa(g, x, y, color) {
+  box(g, x, y - 38, 180, 50, color, 14);
+  box(g, x + 10, y, 160, 46, color, 10);
+  box(g, x - 6, y - 8, 30, 68, '#ffffff22', 10); box(g, x + 156, y - 8, 30, 68, '#ffffff22', 10);
+}
+function plant(g, x, y) {
+  box(g, x - 16, y - 26, 32, 28, '#b5542f', 6);
+  for (const [dx, dy, r] of [[0, -54, 22], [-18, -40, 16], [18, -40, 16]]) dot(g, x + dx, y + dy, r, '#2f9e64');
+}
+function bar(g, t) {
+  box(g, 16, 450, 40, 380, '#1a1236');
+  for (let i = 0; i < 11; i++) box(g, 26, 470 + i * 32, 18, 24, ['#5ff2ff', '#ffd23f', '#ff4fa3', '#7ee787'][i % 4], 5);
+  const hy = 640 + Math.sin(t / 900) * 60;
+  box(g, 64, hy + 10, 30, 34, '#eee', 10); dot(g, 79, hy, 13, '#8d5a3b');
+  box(g, 92, 520, 58, 300, '#5a3a2e', 10); box(g, 142, 520, 8, 300, '#ffd23f', 3);
+  for (let i = 0; i < 5; i++) dot(g, 180, 550 + i * 60, 14, '#a879ff');
+  g.fillStyle = '#ffd23f'; g.font = '800 20px system-ui'; g.textAlign = 'center';
+  g.shadowColor = '#ffd23f'; g.shadowBlur = 12; g.fillText('BAR', 100, 500); g.shadowBlur = 0;
+}
+
+function world(g, t) {
+  g.fillStyle = '#1d1742'; g.fillRect(0, WALL, WW, WH - WALL);
+  g.strokeStyle = '#ffffff0d'; g.lineWidth = 2;
+  for (let x = 0; x <= WW; x += 55) line(g, '#ffffff0d', 2, x, WALL, x, WH);
+  for (let y = WALL; y <= WH; y += 55) line(g, '#ffffff0d', 2, 0, y, WW, y);
+  // dance floor
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) {
+    const lit = (c * 5 + r * 3 + Math.floor(t / 900)) % 5 === 0;
+    g.fillStyle = lit ? ['#8d3691', '#22809b', '#5a46c4'][(c + r) % 3] : (c + r) % 2 ? '#312670' : '#261d5a';
+    g.fillRect(305 + c * 70, 430 + r * 70, 68, 68);
   }
-  stage(g, t, top);
-  }
+  g.strokeStyle = '#5ff2ff'; g.lineWidth = 4; g.strokeRect(303, 428, 492, 492);
+  // chill corner rug
+  box(g, 90, 990, 270, 230, '#4b2457', 30);
+  g.fillStyle = '#ffb3d9'; g.font = '800 18px system-ui'; g.textAlign = 'center';
+  g.fillText('CHILL ZONE', 225, 1205); g.fillText('VIP LOUNGE', 950, 440);
+  stage(g, t, WALL);
+}
+// things you can walk in front of or behind, sorted by their base line
+const props = [
+  { base: 820, draw: bar },
+  { base: 530, draw: g => sofa(g, 860, 484, '#7a3fb8') },
+  { base: 760, draw: g => sofa(g, 860, 714, '#7a3fb8') },
+  { base: 645, draw: g => { dot(g, 965, 615, 35, '#2b2160'); dot(g, 965, 615, 8, '#5ff2ff'); } },
+  { base: 1150, draw: g => sofa(g, 130, 1104, '#c2457f') },
+  { base: 330, draw: g => plant(g, 60, 330) }, { base: 330, draw: g => plant(g, 1040, 330) },
+  { base: 1270, draw: g => plant(g, 1040, 1270) }, { base: 1270, draw: g => plant(g, 60, 1270) }
+];
 
 function person(g, p, ring, t) {
-  const near = p.y;
-  const s = .75 + .45 * near;
-  const x = W / 2 + (p.x - .5) * W * (.75 + .2 * near);
-  const floorTop = Math.max(200, H * .32) + 95;
-  const y = floorTop + near * Math.max(60, H - floorTop - 185);
+  const s = 1.05;
+  const x = toX(p.x), y = toY(p.y);
   const walk = p.moving ? Math.sin(t / 110) : 0;
   const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) * 3 * s : 0;
   g.fillStyle = '#0007';
@@ -288,8 +324,9 @@ function frame(t) {
   const dt = Math.min(.05, (t - last) / 1000); last = t;
   me.moving = Math.hypot(stick.x, stick.y) > .1;
   if (me.moving) {
-    me.x = clamp(me.x + stick.x * dt * .5);
-    me.y = clamp(me.y + stick.y * dt * .5);
+    const nx = clamp(me.x + stick.x * dt * 230 / WW), ny = clamp(me.y + stick.y * dt * 230 / FLOOR);
+    if (!blocked(nx, me.y)) me.x = nx;
+    if (!blocked(me.x, ny)) me.y = ny;
   }
   const now = me.x.toFixed(3) + ',' + me.y.toFixed(3);
   if (room && now !== sent && t - sentAt > 100 && room.state === 'joined') {
@@ -302,9 +339,17 @@ function frame(t) {
     p.y += (p.ty - p.y) * Math.min(1, dt * 12);
   }
   const g = $('c').getContext('2d');
-  room3d(g, t);
-  [me, ...Object.values(others)].sort((a, b) => a.y - b.y)
-    .forEach(p => person(g, p, p === me ? '#ff4fa3' : '#5ff2ff', t));
+  const aim = (p, screen, size) => size <= screen ? (size - screen) / 2 : Math.min(size - screen, Math.max(0, p));
+  const ax = aim(toX(me.x) - W / 2, W, WW), ay = aim(toY(me.y) - H * .55, H, WH);
+  const ease = cam.x === null ? 1 : Math.min(1, dt * 6);
+  cam.x += (ax - cam.x) * ease; cam.y += (ay - cam.y) * ease;
+  g.fillStyle = '#0d0b1e'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(-cam.x, -cam.y);
+  world(g, t);
+  const things = [me, ...Object.values(others)].map(p => ({ base: toY(p.y),
+    draw: () => person(g, p, p === me ? '#ff4fa3' : '#5ff2ff', t) }));
+  [...props, ...things].sort((a, b) => a.base - b.base).forEach(o => o.draw(g, t));
+  g.restore();
   requestAnimationFrame(frame);
 }
 </script>
