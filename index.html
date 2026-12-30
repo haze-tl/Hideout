@@ -10,6 +10,7 @@ button{background:#ff4fa3;color:#16091a;border:0;border-radius:99px;padding:12px
 #door{padding-top:35vh}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #out{position:fixed;top:12px;right:12px}
+#music{position:fixed;right:20px;bottom:calc(60px + env(safe-area-inset-bottom))}
 #count{position:fixed;top:22px;left:14px;font-size:14px}
 #stick{position:fixed;left:24px;bottom:calc(28px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
 #knob{position:absolute;left:34px;top:34px;width:52px;height:52px;border-radius:50%;background:#ff4fa3}
@@ -26,6 +27,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
   <canvas id="c"></canvas>
   <div id="count">Connecting...</div>
   <button id="out">Leave</button>
+  <button id="music">Music on</button>
   <div id="stick"><div id="knob"></div></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -54,8 +56,35 @@ $('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
 const problem = new URLSearchParams(location.search || location.hash.slice(1)).get('error_description');
 if (problem) $('msg').textContent = problem;
 
+function colours(img) {
+  if (img.pal !== undefined) return img.pal;
+  if (!img.complete || !img.naturalWidth) return null;
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0, 24, 24);
+    const d = g.getImageData(0, 0, 24, 24).data;
+    const common = fromRow => {
+      const found = {};
+      for (let i = fromRow * 96; i < d.length; i += 4) {
+        const key = (d[i] >> 6) + ',' + (d[i + 1] >> 6) + ',' + (d[i + 2] >> 6);
+        const f = found[key] || (found[key] = [0, 0, 0, 0]);
+        f[0]++; f[1] += d[i]; f[2] += d[i + 1]; f[3] += d[i + 2];
+      }
+      return Object.values(found).sort((a, b) => b[0] - a[0])
+        .map(f => [1, 2, 3].map(k => Math.round(f[k] / f[0])));
+    };
+    const shirt = common(15)[0], all = common(0);
+    const far = a => Math.hypot(a[0] - shirt[0], a[1] - shirt[1], a[2] - shirt[2]);
+    const other = all.find(a => far(a) > 70) || shirt.map(v => v > 128 ? v - 80 : v + 80);
+    const rgb = a => `rgb(${a.join()})`;
+    img.pal = { shirt: rgb(shirt), limbs: rgb(other) };
+  } catch (e) { img.pal = null; }
+  return img.pal;
+}
+
 function picture(url) {
   const img = new Image();
+  img.crossOrigin = 'anonymous';
   if (/^https:\/\/(pbs|abs)\.twimg\.com\//.test(url)) img.src = url;
   return img;
 }
@@ -117,21 +146,98 @@ $('stick').onpointerdown = e => { $('stick').setPointerCapture(e.pointerId); ste
 $('stick').onpointermove = e => { if ($('stick').hasPointerCapture(e.pointerId)) steer(e); };
 $('stick').onpointerup = $('stick').onpointercancel = $('stick').onlostpointercapture = release;
 
-function room3d(g, t) {
-  const top = H * .3;
-  g.fillStyle = '#17113a'; g.fillRect(0, 0, W, top);
-  g.textAlign = 'center';
-  g.font = '800 28px system-ui'; g.fillStyle = '#5ff2ff';
-  g.shadowColor = '#5ff2ff'; g.shadowBlur = 18;
-  g.fillText('THE HIDEOUT', W / 2, top * .55);
-  g.shadowBlur = 0;
-  for (const x of [14, W - 54]) {
-    g.fillStyle = '#05040d'; g.fillRect(x, top - 80, 40, 80);
-    g.strokeStyle = '#ff4fa3'; g.lineWidth = 3;
-    for (const [dy, r] of [[58, 8], [24, 14]]) {
-      g.beginPath(); g.arc(x + 20, top - dy, r, 0, 7); g.stroke();
+let playing = false, ctx, timer;
+function tone(f, at, len, type, vol, end) {
+  const o = ctx.createOscillator(), v = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, at);
+  if (end) o.frequency.exponentialRampToValueAtTime(end, at + len);
+  v.gain.setValueAtTime(vol, at); v.gain.exponentialRampToValueAtTime(.001, at + len);
+  o.connect(v).connect(ctx.destination); o.start(at); o.stop(at + len);
+}
+function music(on) {
+  playing = on; clearInterval(timer);
+  $('music').textContent = on ? 'Music off' : 'Music on';
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!on) { ctx.suspend(); return; }
+  ctx.resume();
+  let step = 0, next = ctx.currentTime + .05;
+  const bass = [55, 55, 65.4, 49], chords = [[220, 262, 330], [220, 262, 330], [262, 330, 392], [196, 247, 294]];
+  timer = setInterval(() => {
+    if (next < ctx.currentTime) next = ctx.currentTime + .05;
+    while (next < ctx.currentTime + .2) {
+      const bar = (step >> 4) % 4, n = step % 16;
+      if (n % 4 === 0) tone(150, next, .3, 'sine', .6, 40);
+      if (n % 4 === 2) tone(8000, next, .04, 'square', .025);
+      if (n % 8 === 3 || n % 8 === 6) tone(bass[bar] * 2, next, .22, 'sawtooth', .09);
+      if (n === 0 || n === 10) chords[bar].forEach(f => tone(f, next, .5, 'triangle', .07));
+      next += 60 / 112 / 4; step++;
     }
+  }, 50);
+}
+$('music').onclick = () => music(!playing);
+
+function box(g, x, y, w, h, color, r = 6) {
+  g.fillStyle = color; g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.fill();
+}
+function dot(g, x, y, r, color) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+function line(g, color, width, ...pts) {
+  g.strokeStyle = color; g.lineWidth = width; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+  g.stroke();
+}
+
+function stage(g, t, top) {
+  const beat = playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) : 0;
+  const mid = W / 2;
+  g.fillStyle = '#120d30'; g.fillRect(0, 0, W, top);
+  // light beams
+  ['#ff4fa3', '#5ff2ff', '#a879ff', '#ffd23f'].forEach((c, i) => {
+    const x = W * (.12 + i * .253), sway = Math.sin(t / 1400 + i * 1.7) * 50;
+    g.globalAlpha = .13; g.fillStyle = c; g.beginPath();
+    g.moveTo(x, 0); g.lineTo(x + sway - 34, top); g.lineTo(x + sway + 34, top); g.fill();
+    g.globalAlpha = 1; dot(g, x, 4, 7, c);
+  });
+  // neon sign
+  g.textAlign = 'center'; g.font = '800 24px system-ui'; g.fillStyle = '#5ff2ff';
+  g.shadowColor = '#5ff2ff'; g.shadowBlur = 16;
+  g.fillText('THE HIDEOUT', mid, Math.max(58, top - 128)); g.shadowBlur = 0;
+  // LED screen
+  box(g, mid - 90, top - 112, 180, 66, '#05040d');
+  for (let i = 0; i < 16; i++) {
+    const h = 8 + (playing ? Math.abs(Math.sin(t / 180 + i * 1.3)) * 46 : 4);
+    g.fillStyle = `hsl(${190 + i * 10},90%,62%)`; g.fillRect(mid - 82 + i * 10.4, top - 50 - h, 7, h);
   }
+  // DJ with headphones
+  const nod = beat * 4, hy = top - 72 + nod;
+  box(g, mid - 16, hy + 12, 32, 34, '#33363f', 10);
+  dot(g, mid, hy, 13, '#8d5a3b');
+  g.strokeStyle = '#ff4fa3'; g.lineWidth = 4; g.beginPath(); g.arc(mid, hy, 16, Math.PI, 0); g.stroke();
+  dot(g, mid - 15, hy, 6, '#ff4fa3'); dot(g, mid + 15, hy, 6, '#ff4fa3');
+  line(g, '#33363f', 8, mid - 12, hy + 20, mid - 34, top - 36);
+  line(g, '#33363f', 8, mid + 12, hy + 20, mid + 34, top - 36);
+  // booth with turntables and mixer
+  box(g, mid - 100, top - 36, 200, 46, '#2b2160', 10);
+  box(g, mid - 100, top - 36, 200, 8, '#ff4fa3', 4);
+  for (const x of [mid - 56, mid + 56]) {
+    dot(g, x, top - 36, 19, '#0a0a12'); dot(g, x, top - 36, 6, '#ffd23f');
+    line(g, '#fff', 2, x, top - 36, x + Math.cos(t / 250) * 17, top - 36 + Math.sin(t / 250) * 17);
+  }
+  for (let i = 0; i < 9; i++) dot(g, mid - 72 + i * 18, top - 8, 4, (i + Math.floor(t / 300)) % 3 ? '#5ff2ff' : '#ffd23f');
+  g.font = '800 11px system-ui'; g.fillStyle = '#fff'; g.fillText('DJ BOOTH', mid, top + 5);
+  // speaker stacks
+  for (const x of [6, W - 46]) for (const y of [top - 104, top - 50]) {
+    box(g, x, y, 40, 52, '#05040d');
+    g.strokeStyle = '#a879ff'; g.lineWidth = 3;
+    g.beginPath(); g.arc(x + 20, y + 33, 11 + beat * 3, 0, 7); g.stroke();
+    dot(g, x + 20, y + 11, 4, '#a879ff');
+  }
+}
+
+function room3d(g, t) {
+  const top = Math.max(200, H * .32);
   const cols = 8, rows = 9;
   const depth = i => top + (H - top) * Math.pow(i / rows, 1.4);
   const edge = (i, y) => W / 2 + (i / cols - .5) * W * (1 + 1.4 * (y - top) / (H - top));
@@ -144,24 +250,36 @@ function room3d(g, t) {
     g.lineTo(edge(c + 1, b), b); g.lineTo(edge(c, b), b);
     g.fill();
   }
-  g.fillStyle = '#ff4fa3'; g.fillRect(0, top - 2, W, 4);
-}
+  stage(g, t, top);
+  }
 
 function person(g, p, ring, t) {
   const near = p.y;
-  const s = .65 + .55 * near, size = 30 * s;
+  const s = .75 + .45 * near;
   const x = W / 2 + (p.x - .5) * W * (.75 + .2 * near);
-  const y = H * .3 + 30 + near * (H * .7 - 210);
-  const bob = p.moving ? Math.abs(Math.sin(t / 110)) * 7 * s : 0;
+  const floorTop = Math.max(200, H * .32) + 95;
+  const y = floorTop + near * Math.max(60, H - floorTop - 185);
+  const walk = p.moving ? Math.sin(t / 110) : 0;
+  const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) * 3 * s : 0;
   g.fillStyle = '#0007';
-  g.beginPath(); g.ellipse(x, y, size * .9, size * .3, 0, 0, 7); g.fill();
-  const cy = y - size - 8 * s - bob;
-  g.save(); g.beginPath(); g.arc(x, cy, size, 0, 7); g.clip();
-  g.fillStyle = '#444'; g.fillRect(x - size, cy - size, size * 2, size * 2);
-  if (p.img.complete && p.img.naturalWidth) g.drawImage(p.img, x - size, cy - size, size * 2, size * 2);
+  g.beginPath(); g.ellipse(x, y, 22 * s, 7 * s, 0, 0, 7); g.fill();
+  const hip = y - 30 * s - bob, neck = hip - 32 * s;
+  const pal = colours(p.img) || { shirt: '#4a4e59', limbs: '#4a4e59' };
+  for (const side of [-1, 1]) {
+    const step = walk * side * 9 * s;
+    line(g, pal.limbs, 9 * s, x + side * 7 * s, hip, x + side * 8 * s + step, y - 3 * s);
+    line(g, ring, 8 * s, x + side * 8 * s + step - 2 * s, y - 2 * s, x + side * 8 * s + step + 3 * s, y - 2 * s);
+    line(g, pal.shirt, 7 * s, x + side * 12 * s, neck + 8 * s, x + side * 22 * s, neck + 22 * s, x + side * 24 * s - step, hip + 4 * s);
+  }
+  box(g, x - 14 * s, neck, 28 * s, 35 * s, pal.shirt, 9 * s);
+  line(g, ring, 3, x - 6 * s, neck + 4 * s, x, neck + 12 * s, x + 6 * s, neck + 4 * s);
+  const r = 22 * s, cy = neck - r + 3 * s;
+  g.save(); g.beginPath(); g.arc(x, cy, r, 0, 7); g.clip();
+  g.fillStyle = '#444'; g.fillRect(x - r, cy - r, r * 2, r * 2);
+  if (p.img.complete && p.img.naturalWidth) g.drawImage(p.img, x - r, cy - r, r * 2, r * 2);
   g.restore();
   g.strokeStyle = ring; g.lineWidth = 3;
-  g.beginPath(); g.arc(x, cy, size, 0, 7); g.stroke();
+  g.beginPath(); g.arc(x, cy, r, 0, 7); g.stroke();
   g.fillStyle = '#fff'; g.font = '13px system-ui'; g.textAlign = 'center';
   g.fillText('@' + p.name, x, y + 18);
 }
