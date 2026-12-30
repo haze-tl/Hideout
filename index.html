@@ -11,6 +11,7 @@ button{background:#ff4fa3;color:#16091a;border:0;border-radius:99px;padding:12px
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #out{position:fixed;top:12px;right:12px}
 #enter{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0d0b1ee6;z-index:5}
+#song{position:fixed;top:46px;left:14px;font-size:14px;color:#5ff2ff}
 #count{position:fixed;top:22px;left:14px;font-size:14px}
 #stick{position:fixed;left:24px;bottom:calc(28px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
 #knob{position:absolute;left:34px;top:34px;width:52px;height:52px;border-radius:50%;background:#ff4fa3}
@@ -27,6 +28,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
   <canvas id="c"></canvas>
   <div id="count">Connecting...</div>
   <button id="out">Leave</button>
+  <div id="song"></div>
   <div id="enter"><h1>The Hideout</h1><p>The night is on.</p><button>Step inside</button></div>
   <div id="stick"><div id="knob"></div></div>
 </div>
@@ -146,7 +148,7 @@ $('stick').onpointerdown = e => { $('stick').setPointerCapture(e.pointerId); ste
 $('stick').onpointermove = e => { if ($('stick').hasPointerCapture(e.pointerId)) steer(e); };
 $('stick').onpointerup = $('stick').onpointercancel = $('stick').onlostpointercapture = release;
 
-let playing = false, ctx, timer, out, echo, noise;
+let playing = false, ctx, timer, out, echo, noise, bpm = 112;
 function tone(f, at, len, type, vol, end, send, cut) {
   const o = ctx.createOscillator(), v = ctx.createGain();
   o.type = type; o.frequency.setValueAtTime(f, at);
@@ -169,28 +171,64 @@ function startMusic() {
   if (ctx) { ctx.resume(); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   out = ctx.createDynamicsCompressor(); out.connect(ctx.destination);
-  echo = ctx.createDelay(); echo.delayTime.value = 60 / 112 * .75;
+  echo = ctx.createDelay(); echo.delayTime.value = .4;
   const back = ctx.createGain(); back.gain.value = .35;
   echo.connect(back).connect(echo); echo.connect(out);
   noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const data = noise.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   ctx.resume(); playing = true;
-  let step = 0, next = ctx.currentTime + .05;
-  const roots = [55, 43.65, 65.41, 49];
-  const chords = [[220, 261.6, 329.6, 392], [174.6, 220, 261.6, 329.6], [261.6, 329.6, 392, 493.9], [196, 246.9, 293.7, 329.6]];
-  const tune = [659, 0, 0, 587, 0, 523, 0, 0, 440, 0, 523, 0, 587, 0, 0, 0];
+  let step = 0, track = 0, next = ctx.currentTime + .05;
+  const am = [[220, 261.6, 329.6, 392], [174.6, 220, 261.6, 329.6], [261.6, 329.6, 392, 493.9], [196, 246.9, 293.7, 329.6]];
+  const low = [55, 43.65, 65.41, 49];
+  const stabs = (bar, at, len, vol, cut) => am[bar].forEach(f => tone(f, at, len, 'triangle', vol, 0, true, cut));
+  const TRACKS = [
+    { name: 'Amapiano', bpm: 112, play(n, bar, at) {
+      if (n % 4 === 0) tone(120, at, .25, 'sine', .45, 45);
+      hiss(at, n % 4 === 2 ? .07 : .03, n % 2 ? .035 : .06, 6500);
+      if ([3, 6, 9, 11, 14].includes(n)) tone(low[bar] * (n > 10 ? 3 : 2.2), at, .3, 'sine', .55, low[bar]);
+      if (n === 0 || n === 7 || n === 10) stabs(bar, at, .6, .05, 2000);
+      if (n === 4 || n === 12) hiss(at, .08, .1, 2500);
+    } },
+    { name: 'Afrobeats', bpm: 104, play(n, bar, at) {
+      if ([0, 6, 8, 14].includes(n)) tone(130, at, .24, 'sine', .65, 45);
+      if ([3, 7, 10, 12].includes(n)) tone(420, at, .07, 'triangle', .2, 260);
+      hiss(at, .025, n % 2 ? .025 : .05, 8000);
+      if ([0, 3, 8, 11].includes(n)) tone(low[bar] * 2, at, .22, 'triangle', .3, 0, false, 600);
+      const pluck = [0, 2, -1, 1, -1, 3, 2, -1][n % 8];
+      if (n % 2 === 0 && pluck >= 0) tone(am[bar][pluck] * 2, at, .16, 'square', .035, 0, true, 2400);
+    } },
+    { name: 'House', bpm: 124, play(n, bar, at) {
+      if (n % 4 === 0) tone(150, at, .3, 'sine', .75, 42);
+      if (n % 8 === 4) hiss(at, .15, .18, 1500);
+      if (n % 4 === 2) hiss(at, .14, .09, 7000);
+      if ([2, 3, 6, 10, 11, 14].includes(n)) tone(low[bar] * 2, at, .14, 'sawtooth', .18, 0, false, 500);
+      if (n === 2 || n === 10) stabs(bar, at, .25, .06, 3000);
+    } },
+    { name: 'Trap', bpm: 140, play(n, bar, at) {
+      if ([0, 7, 10].includes(n)) tone(low[bar] * 2, at, .7, 'sine', .7, low[bar] * .8);
+      if (n === 8) { hiss(at, .2, .25, 1200); tone(220, at, .12, 'triangle', .2, 110); }
+      hiss(at, .025, .05, 9000);
+      if (n === 14 || n === 15) hiss(at + .053, .025, .05, 9000);
+      const bell = [3, -1, -1, 2, -1, -1, 1, -1][n % 8];
+      if (bell >= 0) tone(am[bar][bell] * 2, at, .5, 'sine', .06, 0, true);
+    } }
+  ];
+  const setTrack = () => {
+    bpm = TRACKS[track].bpm;
+    echo.delayTime.value = 60 / bpm * .75;
+    $('song').textContent = '♫ ' + TRACKS[track].name;
+  };
+  setTrack();
   timer = setInterval(() => {
     if (next < ctx.currentTime) next = ctx.currentTime + .05;
     while (next < ctx.currentTime + .25) {
-      const bar = (step >> 4) % 4, n = step % 16, part = (step >> 6) % 4;
-      if (n % 4 === 0) tone(140, next, .32, 'sine', .7, 42);
-      if (n % 8 === 4) { hiss(next, .16, .18, 1500); }
-      if (n % 2 === 0) hiss(next, n % 4 === 2 ? .09 : .035, .06, 7000);
-      if ([0, 3, 6, 10, 14].includes(n)) tone(roots[bar] * (n === 14 ? 2 : 1), next, .24, 'sawtooth', .22, 0, false, 420);
-      if (n === 2 || n === 9) chords[bar].forEach(f => tone(f, next, .45, 'triangle', .05, 0, true, 2200));
-      if (part > 0 && tune[n]) tone(tune[n], next, .2, 'square', .025, 0, true, 1800);
-      next += 60 / 112 / 4; step++;
+      // a new style every 16 bars, with a build-up just before it
+      if (step === 256) { step = 0; track = (track + 1) % TRACKS.length; setTrack(); hiss(next, 1.2, .2, 3000); }
+      const bar = (step >> 4) % 4, n = step % 16;
+      TRACKS[track].play(n, bar, next);
+      if (step >= 240) hiss(next, .05, .02 + (step - 240) * .008, 2000);
+      next += 60 / bpm / 4; step++;
     }
   }, 50);
 }
@@ -220,7 +258,7 @@ function line(g, color, width, ...pts) {
 }
 
 function stage(g, t, top) {
-  const beat = playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) : 0;
+  const beat = playing ? Math.abs(Math.sin(t / 1000 * Math.PI * bpm / 60)) : 0;
   const mid = WW / 2;
   g.fillStyle = '#120d30'; g.fillRect(0, 0, WW, top);
   // light beams
@@ -444,7 +482,7 @@ function person(g, p, ring, t) {
   const s = 1.05;
   const x = toX(p.x), y = toY(p.y) - liftAt(x, toY(p.y));
   const walk = p.moving ? Math.sin(t / 110) : 0;
-  const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * 112 / 60)) * 3 * s : 0;
+  const bob = p.moving ? Math.abs(walk) * 4 * s : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * bpm / 60)) * 3 * s : 0;
   shadow(g, x, y, 23 * s, 7 * s);
   glow(g, x, y, 34 * s, ring.length === 7 ? ring : '#ffffff', .28);
   const hip = y - 30 * s - bob, neck = hip - 32 * s;
