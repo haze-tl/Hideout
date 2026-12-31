@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>The Hideout</title>
+<meta name="description" content="A virtual club where your X picture is your face. Walk in, dance, chat and vote for the music.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://haze-tl.github.io/Hideout/">
+<meta property="og:title" content="The Hideout">
+<meta property="og:description" content="A virtual club where your X picture is your face. Walk in, dance, chat and vote for the music.">
+<meta property="og:image" content="https://haze-tl.github.io/Hideout/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The Hideout">
+<meta name="twitter:description" content="Your X picture is your face. Walk in, dance, chat and vote for the music.">
+<meta name="twitter:image" content="https://haze-tl.github.io/Hideout/preview.png">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#0d0b1e;color:#fff;font-family:system-ui;text-align:center;-webkit-user-select:none;user-select:none}
 button{background:#ff4fa3;color:#16091a;border:0;border-radius:99px;padding:12px 20px;font-weight:700;font-size:16px}
@@ -16,11 +26,18 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #log{background:#fff8ecee;color:#4a2a12;border:2px solid #8a5a34;border-radius:14px;padding:6px 10px;height:72px;overflow-y:auto;font-size:13px;margin-bottom:6px;-webkit-user-select:text;user-select:text}
 #log b{color:#a3541c;cursor:pointer}
 #talk{display:flex;gap:6px}
-@media (orientation:landscape){#log{height:52px}#chat{max-width:300px}#stick{left:auto!important;right:20px;bottom:20px!important}}
+@media (orientation:landscape){#log{height:40px}#chat{max-width:300px}#stick{left:auto!important;right:20px;bottom:20px!important}}
 #say{flex:1;min-width:0;font-size:16px;border:2px solid #8a5a34;border-radius:12px;padding:8px 12px;background:#fff8ec;color:#4a2a12;-webkit-user-select:text;user-select:text}
 #talk button{background:#ffc84a;border:2px solid #8a5a34;border-radius:12px;padding:8px 16px}
 #count{position:fixed;top:22px;left:14px;font-size:14px}
-#stick{position:fixed;left:24px;bottom:calc(150px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
+#stick{position:fixed;left:24px;bottom:calc(196px + env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:#ffffff1f;border:2px solid #ffffff55;touch-action:none}
+#acts{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+#acts button,#votes button{padding:7px 11px;font-size:14px;white-space:nowrap;background:#fff8ec;border:2px solid #8a5a34;border-radius:12px}
+#sit{background:#ffc84a!important}
+#votes{position:fixed;left:10px;right:10px;top:120px;max-width:300px;margin:auto;background:#1b1233f2;border:2px solid #ff4fa3;border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:6px;z-index:4}
+#sound{position:fixed;top:64px;right:12px;display:flex;align-items:center;gap:6px}
+#mute{padding:6px 10px;background:#ffffff22;color:#fff}
+#vol{width:80px;accent-color:#ff4fa3}
 #knob{position:absolute;left:34px;top:34px;width:52px;height:52px;border-radius:50%;background:#ff4fa3}
 [hidden]{display:none!important}
 </style>
@@ -36,9 +53,14 @@ canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
   <div id="count">Connecting...</div>
   <button id="out">Leave</button>
   <div id="song"></div>
+  <div id="sound"><button id="mute" aria-label="Mute music">🔊</button><input id="vol" type="range" min="0" max="100" aria-label="Music volume"></div>
+  <div id="votes" hidden></div>
   <div id="enter"><h1>The Hideout</h1><p>The night is on.</p><button>Step inside</button></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="chat">
+    <div id="acts">
+      <button id="sit" hidden>Sit</button><button data-e="wave">👋</button><button data-e="dance">💃</button><button data-e="love">❤️</button><button data-e="laugh">😂</button><button id="vote">🎵 Vote</button>
+    </div>
     <div id="log"></div>
     <form id="talk"><input id="say" maxlength="120" placeholder="Say something to the room" autocomplete="off"><button>Say</button></form>
   </div>
@@ -51,11 +73,12 @@ const db = supabase.createClient(
 );
 const $ = id => document.getElementById(id);
 const clamp = v => Math.min(.95, Math.max(.05, Number(v) || .5));
-const myId = Math.random().toString(36).slice(2);
-const me = { x: .5, y: .6, moving: false };
+const me = { x: .5, y: .6, moving: false, pose: '' };
 const others = {};
 const stick = { x: 0, y: 0 };
-let room, W, H, last = 0, sentAt = 0, sent = '';
+let room, W, H, last = 0, sentAt = 0, sent = '', entered = false, goal = null, offset = 0;
+let jukebox = { track: 0, started: Date.now(), votes: [0, 0, 0, 0] };
+const serverNow = () => Date.now() + offset;
 
 $('in').onclick = async () => {
   const { error } = await db.auth.signInWithOAuth({
@@ -64,7 +87,7 @@ $('in').onclick = async () => {
   });
   if (error) $('msg').textContent = error.message;
 };
-$('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
+$('out').onclick = async () => { await db.rpc('club_leave'); await db.auth.signOut(); location.reload(); };
 
 const problem = new URLSearchParams(location.search || location.hash.slice(1)).get('error_description');
 if (problem) $('msg').textContent = problem;
@@ -122,61 +145,153 @@ db.auth.getSession().then(({ data }) => {
   requestAnimationFrame(frame);
 });
 
-function join() {
-  room = db.channel('floor', { config: { presence: { key: myId } } });
-  room.on('presence', { event: 'sync' }, () => {
-    const state = room.presenceState();
-    for (const id in state) {
-      if (id === myId || others[id] || !state[id][0].name) continue;
-      const p = state[id][0];
-      others[id] = { name: String(p.name).slice(0, 20), img: picture(p.url),
-        x: clamp(p.x), y: clamp(p.y), tx: clamp(p.x), ty: clamp(p.y) };
-    }
-    for (const id in others) if (!state[id]) delete others[id];
-    $('count').textContent = Object.keys(state).length + ' in the club';
-    sent = '';
-  });
-  room.on('broadcast', { event: 'move' }, ({ payload }) => {
-    const p = others[payload.id];
-    if (p) { p.tx = clamp(payload.x); p.ty = clamp(payload.y); }
-  });
-  room.on('broadcast', { event: 'say' }, ({ payload }) => {
-    const p = others[payload.id];
-    if (p && !muted.has(p.name) && typeof payload.text === 'string') hear(p, payload.text.slice(0, 120));
-  });
-  room.subscribe(status => {
-    if (status === 'SUBSCRIBED') room.track({ name: me.name, url: me.url, x: me.x, y: me.y });
-    else $('count').textContent = 'Reconnecting...';
+function meet(p) {
+  if (p.uid === me.uid) return;
+  let o = others[p.uid];
+  if (!o) o = others[p.uid] = { uid: p.uid, x: clamp(p.x), y: clamp(p.y), url: null };
+  const url = String(p.avatar).replace('_normal', '_400x400');
+  if (o.url !== url) { o.url = url; o.img = picture(url); }
+  o.name = String(p.name); o.tx = clamp(p.x); o.ty = clamp(p.y); o.pose = p.pose; o.seen = Date.now();
+  if (p.emote && (o.emote !== p.emote || Date.now() > o.emoteUntil)) { o.emote = p.emote; o.emoteUntil = Date.now() + 4000; }
+}
+function music(data, asked) {
+  if (!data) return;
+  offset = data.now - (asked + Date.now()) / 2;
+  jukebox = data;
+  drawVotes();
+}
+async function call(name, args) {
+  const asked = Date.now();
+  const { data, error } = await db.rpc(name, args);
+  if (error) console.warn(name, error.message);
+  return { data, error, asked };
+}
+async function join() {
+  await db.realtime.setAuth();
+  room = db.channel('hideout', { config: { private: true } });
+  room.on('broadcast', { event: 'person' }, ({ payload }) => meet(payload));
+  room.on('broadcast', { event: 'gone' }, ({ payload }) => delete others[payload.uid]);
+  room.on('broadcast', { event: 'say' }, ({ payload }) => hear(payload, true));
+  room.subscribe(async status => {
+    if (status !== 'SUBSCRIBED') { $('count').textContent = 'Reconnecting...'; return; }
+    const { data, error, asked } = await call('club_enter');
+    if (error) { $('count').textContent = 'Could not get in'; note({ name: 'Hideout' }, error.message); return; }
+    me.uid = data.me.uid; me.name = data.me.name; delete others[me.uid];
+    music(data.music, asked);
+    data.people.forEach(meet);
+    if (!entered) data.messages.forEach(m => hear(m, false));
+    entered = true; sent = '';
   });
 }
+// every few seconds: say I am still here, drop people who left, stay on the same song
+setInterval(async () => {
+  if (!entered) return;
+  call('club_move', { px: me.x, py: me.y, ppose: me.pose });
+  for (const id in others) if (Date.now() - others[id].seen > 15000) delete others[id];
+  const { data, asked } = await call('club_music');
+  music(data, asked);
+}, 5000);
 
 const muted = new Set();
 let spoke = 0;
-function note(name, text) {
-  const row = document.createElement('div'), who = document.createElement('b');
-  who.textContent = name + '  '; row.append(who, document.createTextNode(text));
-  if (name !== me.name && name !== 'Hideout') who.onclick = () => { muted.add(name); note('Hideout', name + ' is muted for you.'); };
+function note(who, text) {
+  const row = document.createElement('div'), label = document.createElement('b');
+  label.textContent = who.name + '  '; row.append(label, document.createTextNode(text));
+  if (who.uid && who.uid !== me.uid) label.onclick = () => { muted.add(who.uid); note({ name: 'Hideout' }, who.name + ' is muted for you.'); };
   $('log').append(row);
-  while ($('log').children.length > 40) $('log').firstChild.remove();
+  while ($('log').children.length > 60) $('log').firstChild.remove();
   $('log').scrollTop = 1e6;
 }
-function hear(p, text) { p.said = { text, until: Date.now() + 5000 }; note(p.name, text); }
+function hear(m, live) {
+  if (muted.has(m.uid)) return;
+  const p = m.uid === me.uid ? me : others[m.uid];
+  if (p && live) p.said = { text: m.text, until: Date.now() + 5000 };
+  note(m, m.text);
+}
 $('talk').onsubmit = e => {
   e.preventDefault();
   const text = $('say').value.trim();
-  if (!text || !room || room.state !== 'joined' || Date.now() - spoke < 1000) return;
+  if (!text || !entered || Date.now() - spoke < 1100) return;
   spoke = Date.now(); $('say').value = ''; $('say').blur();
-  room.send({ type: 'broadcast', event: 'say', payload: { id: myId, text } });
-  hear(me, text);
+  call('club_say', { body: text });
 };
-note('Hideout', 'Everyone here can see this chat. Tap a name to mute.');
+note({ name: 'Hideout' }, 'Everyone here can see this chat, and messages are kept for up to a day. Tap a name to mute.');
+
+// ---- 5. emotes, seats and the song vote
+for (const b of document.querySelectorAll('[data-e]')) b.onclick = () => {
+  me.emote = b.dataset.e; me.emoteUntil = Date.now() + 4000;
+  if (entered) call('club_emote', { kind: me.emote });
+};
+const SONGS = ['Amapiano', 'Afrobeats', 'House', 'Trap'];
+function drawVotes() {
+  $('votes').replaceChildren(...SONGS.map((name, i) => {
+    const b = document.createElement('button');
+    b.textContent = name + (i === jukebox.track ? ' (playing)' : '') + ' · ' + jukebox.votes[i] + ' votes';
+    b.onclick = async () => {
+      $('votes').hidden = true;
+      const { data, asked, error } = await call('club_vote', { choice: i });
+      music(data, asked);
+      if (!error) note({ name: 'Hideout' }, 'You voted for ' + name + ' to play next.');
+    };
+    return b;
+  }));
+}
+drawVotes();
+$('vote').onclick = () => { $('votes').hidden = !$('votes').hidden; };
+$('sit').onclick = () => {
+  if (me.pose === 'sit') return standUp();
+  const seat = nearSeat();
+  if (!seat) return;
+  me.x = (seat.X - 70) / (WW - 140); me.y = (seat.z - 40) / (DD - 50); me.pose = 'sit'; goal = null;
+};
+function standUp() {
+  if (me.pose !== 'sit') return;
+  me.pose = ''; me.y = clamp(me.y + 32 / (DD - 50));
+}
+
+// ---- 3. keyboard and tap-to-walk
+const keys = new Set();
+const ARROWS = { arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1], arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0] };
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (e.target.tagName === 'INPUT' || !ARROWS[k]) return;
+  e.preventDefault(); keys.add(k);
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+function floorAt(sx, sy, up) {
+  const s = view.sb + (sy - view.yb) / (view.yf - view.yb) * (view.sf - view.sb);
+  for (let i = 0, guess = s; i < 1; i++) {
+    const real = up ? (sy + up * guess - view.yb) / (view.yf - view.yb) * (view.sf - view.sb) + view.sb : guess;
+    const z = (1 / real - 1 / view.sb) / (1 / view.sf - 1 / view.sb) * DD;
+    return { X: view.cx + (sx - W / 2) / real, z };
+  }
+}
+$('c').onclick = e => {
+  $('votes').hidden = true;
+  if (e.clientY < view.yb) return;
+  let spot = floorAt(e.clientX, e.clientY, 0);
+  const raised = floorAt(e.clientX, e.clientY, STAGE.h);
+  if (liftAt(raised.X, raised.z)) spot = raised;
+  standUp();
+  goal = { x: clamp((spot.X - 70) / (WW - 140)), y: clamp((spot.z - 40) / (DD - 50)) };
+};
+
+// ---- 4. volume
+let volume = .8, silent = false;
+try { volume = Number(localStorage.getItem('volume') ?? .8); silent = localStorage.getItem('silent') === '1'; } catch (e) {}
+function loud() {
+  $('mute').textContent = silent || !volume ? '🔇' : '🔊';
+  if (master) master.gain.value = silent ? 0 : volume;
+  try { localStorage.setItem('volume', volume); localStorage.setItem('silent', silent ? '1' : '0'); } catch (e) {}
+}
 
 function steer(e) {
   const r = $('stick').getBoundingClientRect();
   let x = (e.clientX - r.left - 60) / 45, y = (e.clientY - r.top - 60) / 45;
   const d = Math.hypot(x, y);
   if (d > 1) { x /= d; y /= d; }
-  stick.x = x; stick.y = y;
+  stick.x = x; stick.y = y; goal = null;
   $('knob').style.transform = `translate(${x * 34}px,${y * 34}px)`;
 }
 function release() { stick.x = stick.y = 0; $('knob').style.transform = ''; }
@@ -184,7 +299,11 @@ $('stick').onpointerdown = e => { $('stick').setPointerCapture(e.pointerId); ste
 $('stick').onpointermove = e => { if ($('stick').hasPointerCapture(e.pointerId)) steer(e); };
 $('stick').onpointerup = $('stick').onpointercancel = $('stick').onlostpointercapture = release;
 
-let playing = false, ctx, timer, out, echo, noise, bpm = 112;
+let playing = false, ctx, timer, out, echo, noise, master, bpm = 112;
+$('vol').value = volume * 100;
+$('vol').oninput = () => { volume = $('vol').value / 100; silent = false; loud(); };
+$('mute').onclick = () => { silent = !silent; loud(); };
+loud();
 function tone(f, at, len, type, vol, end, send, cut) {
   const o = ctx.createOscillator(), v = ctx.createGain();
   o.type = type; o.frequency.setValueAtTime(f, at);
@@ -206,7 +325,8 @@ function hiss(at, len, vol, freq) {
 function startMusic() {
   if (ctx) { ctx.resume(); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)();
-  out = ctx.createDynamicsCompressor(); out.connect(ctx.destination);
+  master = ctx.createGain(); master.connect(ctx.destination); loud();
+  out = ctx.createDynamicsCompressor(); out.connect(master);
   echo = ctx.createDelay(); echo.delayTime.value = .4;
   const back = ctx.createGain(); back.gain.value = .35;
   echo.connect(back).connect(echo); echo.connect(out);
@@ -214,7 +334,7 @@ function startMusic() {
   const data = noise.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   ctx.resume(); playing = true;
-  let step = 0, track = 0, next = ctx.currentTime + .05;
+  let song = 0, next = 0, asking = 0;
   const am = [[220, 261.6, 329.6, 392], [174.6, 220, 261.6, 329.6], [261.6, 329.6, 392, 493.9], [196, 246.9, 293.7, 329.6]];
   const low = [55, 43.65, 65.41, 49];
   const stabs = (bar, at, len, vol, cut) => am[bar].forEach(f => tone(f, at, len, 'triangle', vol, 0, true, cut));
@@ -250,21 +370,20 @@ function startMusic() {
       if (bell >= 0) tone(am[bar][bell] * 2, at, .5, 'sine', .06, 0, true);
     } }
   ];
-  const setTrack = () => {
-    bpm = TRACKS[track].bpm;
-    echo.delayTime.value = 60 / bpm * .75;
-    $('song').textContent = '♫ ' + TRACKS[track].name;
-  };
-  setTrack();
   timer = setInterval(() => {
-    if (next < ctx.currentTime) next = ctx.currentTime + .05;
-    while (next < ctx.currentTime + .25) {
-      // a new style every 16 bars, with a build-up just before it
-      if (step === 256) { step = 0; track = (track + 1) % TRACKS.length; setTrack(); hiss(next, 1.2, .2, 3000); }
-      const bar = (step >> 4) % 4, n = step % 16;
-      TRACKS[track].play(n, bar, next);
-      if (step >= 240) hiss(next, .05, .02 + (step - 240) * .008, 2000);
-      next += 60 / bpm / 4; step++;
+    const track = TRACKS[jukebox.track];
+    bpm = track.bpm; echo.delayTime.value = 60 / bpm * .75;
+    const len = 15 / bpm, gone = (serverNow() - jukebox.started) / 1000;
+    if (song !== jukebox.started) { song = jukebox.started; next = 0; }
+    next = Math.max(next, Math.ceil(gone / len), 0);
+    for (; next < 256 && next * len - gone < .25; next++) {
+      const at = ctx.currentTime + next * len - gone, bar = (next >> 4) % 4;
+      track.play(next % 16, bar, at);
+      if (next >= 240) hiss(at, .05, .02 + (next - 240) * .008, 2000);
+    }
+    if (gone >= 256 * len && Date.now() - asking > 1000) {
+      asking = Date.now();
+      call('club_music').then(r => music(r.data, r.asked));
     }
   }, 50);
 }
@@ -365,7 +484,7 @@ function speaker(g, x, y, w, h, beat) {
 
 // back wall, drawn upward from the floor line (y = 0)
 function wall(g, t) {
-  const beat = playing ? Math.abs(Math.sin(t / 1000 * Math.PI * bpm / 60)) : 0;
+  const beat = playing ? Math.abs(Math.sin((t - 100000) / 1000 * Math.PI * bpm / 60)) : 0;
   g.fillStyle = shade(g, 0, -720, 720, '#05030c', '#2a1746'); g.fillRect(-600, -720, WW + 1200, 720);
   for (let x = -600; x < WW + 600; x += 70) {
     box(g, x + 4, -300, 62, 296, '#00000030', 8);
@@ -492,6 +611,16 @@ for (const [X, z] of [[STAGE.l, STAGE.a], [STAGE.r, STAGE.a], [STAGE.l, STAGE.b]
 });
 for (const X of [50, 1350]) prop(X, 40, g => plant(g, 0, 0), 60, 25);
 
+// where you can sit: position and how high the seat is
+const SEATS = [
+  ...[0, 1, 2, 3].map(i => ({ X: 100 + i * 78, z: 201, up: 36 })),
+  ...[[90, 380], [160, 450], [300, 400], [370, 480]].map(([X, z]) => ({ X, z: z + 1, up: 6 })),
+  ...[[1105, 110], [1270, 110], [1250, 420]].flatMap(([X, z]) => [-35, 35].map(d => ({ X: X + d, z: z + 1, up: 8 })))
+];
+const seatAt = (X, z) => SEATS.find(q => Math.abs(q.X - X) < 12 && Math.abs(q.z - z) < 8);
+const nearSeat = () => SEATS.filter(q => Math.hypot(q.X - toX(me.x), q.z - toZ(me.y)) < 90)
+  .sort((a, b) => Math.hypot(a.X - toX(me.x), a.z - toZ(me.y)) - Math.hypot(b.X - toX(me.x), b.z - toZ(me.y)))[0];
+
 const blocked = (x, y) => solids.some(([X, z, half, d]) => Math.abs(toX(x) - X) < half + 16 && toZ(y) > z - d && toZ(y) < z + 14);
 
 function head(g, p, x, y, r, ring) {
@@ -512,23 +641,30 @@ function tag(g, text, x, y, fill = '#fff8ec', dotColor = '#2fbf5a') {
 
 // drawn around the feet at (0, 0)
 function person(g, p, ring, t) {
-  const walk = p.moving ? Math.sin(t / 100) : 0;
-  const bob = p.moving ? Math.abs(walk) * 5 : playing ? Math.abs(Math.sin(t / 1000 * Math.PI * bpm / 60)) * 4 : 0;
-  shadow(g, 0, 0, 30, 9);
+  const sitting = p.pose === 'sit', emote = Date.now() < p.emoteUntil ? p.emote : '';
+  const dancing = emote === 'dance';
+  const walk = p.moving ? Math.sin(t / 100) : dancing ? Math.sin(t / 130) * .6 : 0;
+  const bob = p.moving ? Math.abs(walk) * 5 : playing ? Math.abs(Math.sin((t - 100000) / 1000 * Math.PI * bpm / 60)) * 4 : 0;
+  if (!sitting) shadow(g, 0, 0, 30, 9);
+  if (dancing) g.rotate(Math.sin(t / 180) * .12);
   const pal = colours(p.img) || { shirt: '#4a4e59', limbs: '#33363f' };
-  const hip = -26 - bob, neck = hip - 34;
+  const hip = sitting ? -16 : -26 - bob, neck = hip - 34;
   for (const [extra, edge] of [[7, '#fff'], [0, null]]) {
     for (const side of [-1, 1]) {
       const step = walk * side * 9;
-      line(g, edge || pal.limbs, 12 + extra, side * 9, hip, side * 10 + step, -5);
-      line(g, edge || pal.shirt, 10 + extra, side * 15, neck + 9, side * 27, neck + 27 - step);
-      dot(g, side * 27, neck + 27 - step, 5 + extra / 2, edge || '#f1c6a0');
+      if (sitting) line(g, edge || pal.limbs, 12 + extra, side * 9, hip, side * 17, hip + 3, side * 17, 6);
+      else line(g, edge || pal.limbs, 12 + extra, side * 9, hip, side * 10 + step, -5);
+      // hands go up to dance, and one hand waves
+      const up = dancing || (emote === 'wave' && side === 1);
+      const hx = side * 27 + (up ? Math.sin(t / 90) * 6 : 0), hand = up ? neck - 14 : neck + 27 - step;
+      line(g, edge || pal.shirt, 10 + extra, side * 15, neck + 9, hx, hand);
+      dot(g, hx, hand, 5 + extra / 2, edge || '#f1c6a0');
     }
     box(g, -18 - extra / 2, neck - extra / 2, 36 + extra, 38 + extra, edge || pal.shirt, 13);
   }
   box(g, -18, neck, 36, 38, shade(g, 0, neck, 38, '#ffffff45', '#00000045'), 13);
   line(g, ring, 3, -8, neck + 6, 0, neck + 14, 8, neck + 6);
-  for (const side of [-1, 1]) box(g, side * 10 + walk * side * 9 - 8, -8, 16, 9, ring, 4);
+  for (const side of [-1, 1]) box(g, (sitting ? side * 17 : side * 10 + walk * side * 9) - 8, sitting ? 3 : -8, 16, 9, ring, 4);
   head(g, p, 0, neck - 27, 31, ring);
 }
 
@@ -539,37 +675,57 @@ function place(g, X, z, up, draw) {
 
 function frame(t) {
   const dt = Math.min(.05, (t - last) / 1000); last = t;
-  me.moving = Math.hypot(stick.x, stick.y) > .1;
-  if (me.moving) {
-    const nx = clamp(me.x + stick.x * dt * 280 / (WW - 140)), ny = clamp(me.y + stick.y * dt * 240 / (DD - 50));
-    if (!blocked(nx, me.y)) me.x = nx;
-    if (!blocked(me.x, ny)) me.y = ny;
+  let dx = stick.x, dy = stick.y;
+  for (const k of keys) { dx += ARROWS[k][0]; dy += ARROWS[k][1]; }
+  if (Math.hypot(dx, dy) > .1) goal = null;
+  else if (goal) {
+    const gx = (goal.x - me.x) * (WW - 140), gy = (goal.y - me.y) * (DD - 50), far = Math.hypot(gx, gy);
+    if (far < 6) goal = null; else { dx = gx / far; dy = gy / far; }
   }
-  const now = me.x.toFixed(3) + ',' + me.y.toFixed(3);
-  if (room && now !== sent && t - sentAt > 100 && room.state === 'joined') {
-    room.send({ type: 'broadcast', event: 'move', payload: { id: myId, x: me.x, y: me.y } });
+  const push = Math.hypot(dx, dy);
+  if (push > 1) { dx /= push; dy /= push; }
+  me.moving = push > .1;
+  if (me.moving) {
+    standUp();
+    const nx = clamp(me.x + dx * dt * 280 / (WW - 140)), ny = clamp(me.y + dy * dt * 240 / (DD - 50));
+    const bx = blocked(nx, me.y), by = blocked(me.x, ny);
+    if (!bx) me.x = nx;
+    if (!blocked(me.x, ny)) me.y = ny;
+    if (goal && (bx || by) && me.x !== nx && me.y !== ny) goal = null;
+  }
+  const now = me.x.toFixed(3) + ',' + me.y.toFixed(3) + me.pose;
+  if (entered && now !== sent && t - sentAt > 200) {
+    call('club_move', { px: me.x, py: me.y, ppose: me.pose });
     sent = now; sentAt = t;
   }
+  const near = me.pose === 'sit' || nearSeat();
+  $('sit').hidden = !near; $('sit').textContent = me.pose === 'sit' ? 'Stand' : 'Sit';
+  $('count').textContent = entered ? Object.keys(others).length + 1 + ' in the club' : $('count').textContent;
+  const track = SONGS[jukebox.track];
+  $('song').textContent = '♫ ' + track;
+  bpm = [112, 104, 124, 140][jukebox.track];
   for (const p of Object.values(others)) {
     p.moving = Math.hypot(p.tx - p.x, p.ty - p.y) > .005;
-    p.x += (p.tx - p.x) * Math.min(1, dt * 12);
-    p.y += (p.ty - p.y) * Math.min(1, dt * 12);
+    p.x += (p.tx - p.x) * Math.min(1, dt * 8);
+    p.y += (p.ty - p.y) * Math.min(1, dt * 8);
   }
   // the camera looks into the room and follows you sideways
   const tall = H > W;
   view.sb = Math.min(.72, Math.max(.5, W / 680, tall ? H / 1200 : .5));
   view.sf = view.sb * 1.9;
-  view.yb = H * (tall ? .41 : .56); view.yf = H - (tall ? 165 : 45);
+  view.yb = H * (tall ? .41 : .56); view.yf = H - (tall ? 205 : 45);
   const aim = Math.min(WW - 230, Math.max(230, toX(me.x)));
   view.cx = view.cx === null ? aim : view.cx + (aim - view.cx) * Math.min(1, dt * 5);
 
   const g = $('c').getContext('2d');
+  t = serverNow() - jukebox.started + 100000; // lights and dancing follow the shared clock
   floor(g, t);
   const back = project(0, 0);
   g.save(); g.translate(back.x, view.yb); g.scale(view.sb, view.sb); wall(g, t); g.restore();
   const people = [me, ...Object.values(others)].map(p => {
     const X = toX(p.x), z = toZ(p.y);
-    return { p, X, z, up: liftAt(X, z) };
+    const seat = p.pose === 'sit' && seatAt(X, z);
+    return { p, X, z, up: seat ? seat.up : liftAt(X, z) };
   });
   [...props.map(o => ({ X: o.X, z: o.z, up: 0, draw: () => o.draw(g, t) })),
     ...people.map(o => ({ ...o, draw: () => person(g, o.p, o.p === me ? '#ff4fa3' : '#5ff2ff', t) }))]
@@ -580,6 +736,10 @@ function frame(t) {
   for (const { p, X, z, up } of people) {
     const q = project(X, z, up);
     tag(g, p.name, q.x, q.y + 6);
+    if (Date.now() < p.emoteUntil) {
+      g.font = '26px system-ui'; g.textAlign = 'center';
+      g.fillText({ wave: '👋', dance: '💃', love: '❤️', laugh: '😂' }[p.emote] || '', q.x + 34 * q.s, q.y - 116 * q.s - Math.abs(Math.sin(t / 250)) * 8);
+    }
     if (p.said && Date.now() < p.said.until)
       tag(g, p.said.text.length > 32 ? p.said.text.slice(0, 31) + '…' : p.said.text, q.x, q.y - 136 * q.s - 24, '#fff', '');
   }
